@@ -261,27 +261,3 @@ caption { text-align:left; font-weight:700; padding:8px 0; }
 #limits-form{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
 #limits-form .filter-actions{align-self:end}
 @media(max-width:520px){#limits-form{grid-template-columns:1fr}}
-
-.family-play-grid, .family-create-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 1rem;
-  margin-block: 1rem;
-}
-.family-card {
-  min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--line, #b8c7d1);
-  border-radius: 12px;
-}
-.family-card h3 { margin-top: 0; }
-.family-score { font-size: 1.2rem; font-weight: 700; }
-.family-card progress { display: block; width: 100%; margin: .5rem 0; }
-.family-inline { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-bottom: .75rem; }
-.family-inline label { flex: 1; min-width: 135px; }
-.family-participants { display: flex; flex-wrap: wrap; gap: .35rem .8rem; padding: 0; list-style: none; }
-.family-play table { width: 100%; margin-top: .5rem; }
-.family-play input[type="month"] { width: auto; max-width: 100%; }
-.family-play details { margin-block: 1rem; }
-.family-play summary { cursor: pointer; font-weight: 600; }
-#admin-link { font-size: .85rem; }
