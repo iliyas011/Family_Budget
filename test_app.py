@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 from pathlib import Path
@@ -33,6 +34,17 @@ class StoreTests(unittest.TestCase):
         self.store.add(entry(kind='income', category='Қосымша табыс', amount='10000'))
         self.store.add(entry())
         self.assertEqual(self.store.snapshot()['summary'], {'income_minor': 36000000, 'expense_minor': 4750000, 'balance_minor': 31250000, 'count': 7})
+
+    def test_achievement_activity_uses_all_transactions_and_distinct_dates(self):
+        self.assertEqual(self.store.snapshot()['activity'], {'transactions': 0, 'days': 0})
+        first = self.store.add(entry())
+        self.store.add(entry())
+        self.store.add(entry(date='2026-11-03'))
+        filtered = self.store.snapshot({'from': '2026-11-03'})
+        self.assertEqual(filtered['summary']['count'], 1)
+        self.assertEqual(filtered['activity'], {'transactions': 3, 'days': 2})
+        self.store.delete(first['id'])
+        self.assertEqual(self.store.snapshot()['activity'], {'transactions': 2, 'days': 2})
 
     def test_decimal_arithmetic_and_comma(self):
         self.store.add(entry(kind='income', category='Жалақы', amount='0.30'))
@@ -75,6 +87,32 @@ class StoreTests(unittest.TestCase):
         self.store.add(entry())
         self.assertEqual(self.store.snapshot()['summary']['count'], 2)
         self.assertEqual(self.store.snapshot()['transactions'][1]['note'], note)
+
+    def test_concurrent_expenses_cannot_exceed_the_limit(self):
+        category = 'Көлік'
+        self.store.set_limit({'category': category, 'limit': '100'})
+        barrier = threading.Barrier(2)
+
+        def submit():
+            barrier.wait(timeout=5)
+            try:
+                self.store.add(entry(category=category, amount='60'))
+            except ValidationError:
+                return False
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(lambda _: submit(), range(2))), [False, True])
+        self.assertEqual(self.store.limit_usage('2026-11')[0]['spent_minor'], 6000)
+
+    def test_existing_over_limit_expense_can_be_reduced(self):
+        category = 'Көлік'
+        row = self.store.add(entry(category=category, amount='150'))
+        self.store.set_limit({'category': category, 'limit': '100'})
+        self.store.update(row['id'], entry(category=category, amount='120'))
+        with self.assertRaisesRegex(ValidationError, 'Expense blocked'):
+            self.store.update(row['id'], entry(category=category, amount='121'))
+        self.assertEqual(self.store.limit_usage('2026-11')[0]['spent_minor'], 12000)
 
     def test_database_constraints(self):
         with self.store.connect() as db, self.assertRaises(sqlite3.IntegrityError):
@@ -208,7 +246,7 @@ class APITests(unittest.TestCase):
 
     def test_registration_flow(self):
         hdr = {'Content-Type': 'application/json', 'Cookie': ''}
-        reg = lambda **kw: self.call('POST', '/api/register', json.dumps(dict({'username': 'aigerim', 'password': 'secret-pass', 'password_repeat': 'secret-pass', 'phone': '+77771234567' if kw.get('username', 'aigerim') != 'bolat' else '+77771234568'}, **kw)), hdr)
+        reg = lambda **kw: self.call('POST', '/api/register', json.dumps(dict({'username': 'aigerim', 'password': 'Secret-pass42!', 'password_repeat': 'Secret-pass42!', 'phone': '+77771234567' if kw.get('username', 'aigerim') != 'bolat' else '+77771234568'}, **kw)), hdr)
         self.assertEqual(self.call(path='/register', headers={'Cookie': ''})[0], 200)
         status, headers, _ = reg(password_repeat='different')
         self.assertEqual(status, 400)
@@ -224,13 +262,65 @@ class APITests(unittest.TestCase):
         self.assertEqual(reg(username='ab')[0], 400)
         self.assertEqual(reg(username='dana', password='short', password_repeat='short')[0], 400)
         login = lambda u, p: self.call('POST', '/api/login', json.dumps({'username': u, 'password': p}), hdr)[0]
-        self.assertEqual(login('aigerim', 'secret-pass'), 200)
+        self.assertEqual(login('aigerim', 'Secret-pass42!'), 200)
         self.assertEqual(login('aigerim', 'wrong-pass'), 401)
         self.assertEqual(login('family', 'Budget2026!'), 200)
         self.assertTrue((Path(self.server.auth.users.path)).name == 'users.sqlite3')
         with sqlite3.connect(self.server.auth.users.path) as db:
             row = db.execute("SELECT password_hash FROM users WHERE username='aigerim'").fetchone()
-        self.assertNotIn('secret-pass', row[0])
+        self.assertNotIn('Secret-pass42!', row[0])
+
+
+class ReadOnlyDemoTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        db_path = Path(self.tmp.name) / 'demo.sqlite3'
+        BudgetStore(db_path).seed()
+        self.server = make_server(db_path, port=0, demo=True, allowed_hosts=('demo.test',))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self._stop_server)
+
+    def _stop_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+    def call(self, method='GET', path='/', body=None, headers=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
+        conn.request(method, path, body, {'Host': 'demo.test', **(headers or {})})
+        response = conn.getresponse()
+        result = response.status, dict(response.getheaders()), response.read()
+        conn.close()
+        return result
+
+    def test_public_demo_has_sample_data_without_login(self):
+        status, _, page = self.call()
+        self.assertEqual(status, 200)
+        self.assertIn(b'<body class="readonly-demo">', page)
+        status, _, body = self.call(path='/api/session')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'username': 'Demo'})
+        status, _, body = self.call(path='/api/budget')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['summary']['count'], 5)
+        self.assertEqual(self.server.auth.users, None)
+
+    def test_demo_rejects_all_writes_and_blocks_other_hosts(self):
+        payload = json.dumps(entry())
+        status, _, body = self.call('POST', '/api/transactions', payload, {'Content-Type': 'application/json'})
+        self.assertEqual(status, 403)
+        self.assertIn('read-only', json.loads(body)['error'])
+        self.assertEqual(self.server.auth.store.snapshot()['summary']['count'], 5)
+        status, _, _ = self.call(path='/api/budget', headers={'Host': 'attacker.test'})
+        self.assertEqual(status, 403)
+
+    def test_demo_redirects_account_pages_and_serves_demo_script(self):
+        status, headers, _ = self.call(path='/login')
+        self.assertEqual(status, 303)
+        self.assertEqual(headers['Location'], '/')
+        self.assertEqual(self.call(path='/demo.js')[0], 200)
 
 
 if __name__ == '__main__':

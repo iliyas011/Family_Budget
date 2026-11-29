@@ -9,6 +9,9 @@ import threading
 import time
 import urllib.request
 from collections import defaultdict
+from datetime import datetime, timezone
+
+from password_policy import PASSWORD_REQUIREMENTS, valid_password
 
 
 class RecoveryError(ValueError):
@@ -83,7 +86,7 @@ class TelegramBot:
                     self.handle(update, recovery)
                     offset = update['update_id'] + 1
             except Exception:
-                # Never print exception objects: their URL can contain the bot token.
+               
                 print('Telegram connection unavailable; retrying.', flush=True)
                 self.stop.wait(5)
 
@@ -99,11 +102,14 @@ class Recovery:
         self.key = secrets.token_bytes(32)
         self.links = {}
         self.codes = {}
+        self.factors = {}
         self.limits = defaultdict(list)
         with auth.users.connect() as db:
             db.execute('''CREATE TABLE IF NOT EXISTS telegram_accounts (
                 username TEXT PRIMARY KEY COLLATE NOCASE,
                 chat_id TEXT NOT NULL UNIQUE)''')
+            if 'two_factor' not in [r[1] for r in db.execute('PRAGMA table_info(telegram_accounts)')]:
+                db.execute('ALTER TABLE telegram_accounts ADD COLUMN two_factor INTEGER NOT NULL DEFAULT 0')
 
     def digest(self, value):
         return hmac.new(self.key, value.encode(), hashlib.sha256).hexdigest()
@@ -120,11 +126,14 @@ class Recovery:
         username = username.strip()
         with self.auth.store.connect() as db:
             row = db.execute('SELECT * FROM account WHERE username = ? COLLATE NOCASE', (username,)).fetchone()
-        return row or self.auth.users.find_identity(username)
+        if row:
+            return row
+        member = self.auth.users.find_identity(username)
+        return member if member and member['account_state'] == 'active' else None
 
     def throttle(self, key, count, seconds):
         now = time.time()
-        # Remove idle entries so random usernames cannot grow memory indefinitely.
+      
         self.limits = defaultdict(list, {k: [t for t in v if now-t < 900]
                                         for k, v in self.limits.items() if any(now-t < 900 for t in v)})
         stamps = [t for t in self.limits[key] if now-t < seconds]
@@ -135,18 +144,37 @@ class Recovery:
 
     def cleanup(self):
         now = time.time()
+        self.factors = {k: v for k, v in self.factors.items() if v['expires'] > now}
         self.links = {k: v for k, v in self.links.items() if v['expires'] > now}
         self.codes = {k: v for k, v in self.codes.items() if v['expires'] > now}
 
     def status(self, username):
         with self.auth.users.connect() as db:
-            linked = db.execute('SELECT 1 FROM telegram_accounts WHERE username=?', (username,)).fetchone()
-        return {'enabled': self.bot.enabled and bool(self.bot.username), 'linked': bool(linked)}
+            linked = db.execute('SELECT two_factor FROM telegram_accounts WHERE username=?', (username,)).fetchone()
+        return {'enabled': self.bot.enabled and bool(self.bot.username), 'linked': bool(linked), 'two_factor': bool(linked and linked['two_factor'])}
+
+    def notify_login(self, username):
+        if not self.bot.enabled:
+            return
+        try:
+            with self.auth.users.connect() as db:
+                chat = db.execute('SELECT chat_id FROM telegram_accounts WHERE username=?', (username,)).fetchone()
+            if chat:
+                timestamp = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+                self.bot.send(chat['chat_id'],
+                              f'Someone signed in to your Family Budget account ({username}).\n'
+                              f'Time: {timestamp}\n'
+                              'If this was not you, reset your password immediately.')
+        except Exception:
+            
+            print('Could not send Telegram sign-in notification.', flush=True)
 
     def link(self, username, password):
         self.require_bot()
         with self.lock:
             self.cleanup()
+            if self.status(username)['two_factor']:
+                raise RecoveryError('Сначала отключите 2FA, подтвердив код из Telegram.')
             self.throttle('link:' + username.casefold(), 5, 300)
             row = self.account(username)
             if not isinstance(password, str) or len(password) > 128 or not row:
@@ -159,12 +187,32 @@ class Recovery:
             self.links[self.digest(token)] = {'username': row['username'], 'expires': time.time() + self.TTL}
             return {'url': 'https://t.me/' + self.bot.username + '?start=link_' + token}
 
+    def unlink(self, token, password):
+        with self.lock:
+            username = self.auth.username(token)
+            if not username:
+                raise RecoveryError('Please sign in to continue.', 401)
+            canonical = username.casefold()
+            self.throttle('unlink:' + canonical, 5, 60)
+            self.verify_current_password(username, password)
+            if self.status(username)['two_factor']:
+                raise RecoveryError('Turn off 2FA before unlinking Telegram.')
+            with self.auth.users.connect() as db:
+                db.execute('DELETE FROM telegram_accounts WHERE username=?', (username,))
+            for pending in (self.links, self.codes, self.factors):
+                for key, item in list(pending.items()):
+                    if item['username'].casefold() == canonical:
+                        del pending[key]
+            return self.status(username)
+
     def bind(self, token, chat_id):
         with self.lock:
             self.cleanup()
             link = self.links.pop(self.digest(token), None)
             if not link:
                 return 'Ссылка недействительна или истекла. Создайте новую на сайте.'
+            if self.status(link['username'])['two_factor']:
+                return 'Сначала отключите 2FA на сайте.'
             try:
                 with self.auth.users.connect() as db:
                     db.execute('''INSERT INTO telegram_accounts(username, chat_id) VALUES (?, ?)
@@ -188,7 +236,7 @@ class Recovery:
             code = str(secrets.randbelow(10000)).zfill(4)
             with self.auth.users.connect() as db:
                 chat = db.execute('SELECT chat_id FROM telegram_accounts WHERE username=?', (canonical,)).fetchone()
-            # Invalidate prior codes on resend, even when the send fails.
+           
             self.codes = {k: v for k, v in self.codes.items()
                           if v['username'].casefold() != canonical.casefold()}
             if row and chat:
@@ -197,10 +245,12 @@ class Recovery:
                                   '\nДействует 5 минут. Никому не сообщайте код.')
                 except Exception:
                     raise RecoveryError('Не удалось отправить код. Повторите через минуту.', 503) from None
+            expires_at = time.time() + self.TTL
+            if row and chat:
                 self.codes[self.digest(challenge)] = {
                     'username': canonical, 'hash': self.digest(challenge + ':' + code),
-                    'expires': time.time() + self.TTL, 'attempts': 0}
-            return {'challenge': challenge, 'message':
+                    'expires': expires_at, 'attempts': 0}
+            return {'challenge': challenge, 'expires_in': self.TTL, 'message':
                     'Если аккаунт существует и Telegram привязан, код отправлен в бот. Код действует 5 минут.'}
 
     def reset(self, payload, client):
@@ -219,30 +269,119 @@ class Recovery:
                 if item['attempts'] >= self.MAX_ATTEMPTS:
                     self.codes.pop(key, None)
                 raise RecoveryError('Код неверный или истёк.')
-            password, repeat = payload.get('password'), payload.get('password_repeat')
-            if not isinstance(password, str) or not 8 <= len(password) <= 128 or not isinstance(repeat, str):
-                raise RecoveryError('Пароль должен содержать от 8 до 128 символов.')
-            if not hmac.compare_digest(password.encode(), repeat.encode()):
-                raise RecoveryError('Пароли не совпадают.')
-            # The verified code cannot be used for unlimited password validation attempts.
-            if item['attempts'] > self.MAX_ATTEMPTS:
+            if item['attempts'] >= self.MAX_ATTEMPTS:
                 self.codes.pop(key, None)
-                raise RecoveryError('Код неверный или истёк.')
-            salt = secrets.token_hex(16)
-            hashed = self.auth.hash_password(password, salt)
-            username = item['username']
             with self.auth.lock:
-                with self.auth.store.connect() as db:
-                    family = db.execute('SELECT username FROM account WHERE id=1').fetchone()['username']
-                    if username.casefold() == family.casefold():
-                        db.execute('UPDATE account SET salt=?, password_hash=? WHERE id=1', (salt, hashed))
-                    else:
-                        with self.auth.users.connect() as users:
-                            users.execute('UPDATE users SET salt=?, password_hash=? WHERE username=?', (salt, hashed, username))
-                for session_key, name in list(self.auth.session_users.items()):
-                    if name.casefold() == username.casefold():
-                        self.auth.sessions.pop(session_key, None)
-                        self.auth.session_users.pop(session_key, None)
-            self.codes = {k: v for k, v in self.codes.items() if v['username'] != username}
-            self.links = {k: v for k, v in self.links.items() if v['username'] != username}
+                self.replace_password(item['username'], self.new_password(payload))
 
+    @staticmethod
+    def new_password(payload):
+        password = payload.get('password')
+        if not valid_password(password):
+            raise RecoveryError(PASSWORD_REQUIREMENTS)
+        if password != payload.get('password_repeat'):
+            raise RecoveryError('Passwords do not match. Please repeat the password.')
+        return password
+
+    def verify_current_password(self, username, password):
+        row = self.account(username)
+        if (not row or not isinstance(password, str) or len(password) > 128
+                or not hmac.compare_digest(self.auth.hash_password(password, row['salt']), row['password_hash'])):
+            raise RecoveryError('Current password is incorrect.')
+
+    def change_password(self, token, payload):
+        with self.lock:
+            username = self.auth.username(token)
+            if not username:
+                raise RecoveryError('Please sign in to continue.', 401)
+            self.throttle('change:' + username.casefold(), 5, 60)
+            self.verify_current_password(username, payload.get('current_password'))
+            with self.auth.lock:
+                self.replace_password(username, self.new_password(payload))
+
+    def replace_password(self, username, password):
+      
+        salt = secrets.token_hex(16)
+        hashed = self.auth.hash_password(password, salt)
+        with self.auth.store.connect() as db:
+            updated = db.execute('UPDATE account SET salt=?, password_hash=? WHERE username=? COLLATE NOCASE',
+                                 (salt, hashed, username)).rowcount
+        if not updated:
+            with self.auth.users.connect() as db:
+                db.execute('UPDATE users SET salt=?, password_hash=? WHERE username=?', (salt, hashed, username))
+        for session_key, name in list(self.auth.session_users.items()):
+            if name.casefold() == username.casefold():
+                self.auth.sessions.pop(session_key, None)
+                self.auth.session_users.pop(session_key, None)
+        self.codes = {k: v for k, v in self.codes.items() if v['username'] != username}
+        self.links = {k: v for k, v in self.links.items() if v['username'] != username}
+        self.factors = {k: v for k, v in self.factors.items() if v['username'] != username}
+
+    def issue_factor(self, username, purpose):
+        self.require_bot()
+        with self.lock:
+            self.cleanup()
+            self.throttle('factor:' + username.casefold(), 1, 60)
+            with self.auth.users.connect() as db:
+                chat = db.execute('SELECT chat_id FROM telegram_accounts WHERE username=?', (username,)).fetchone()
+            if not chat:
+                raise RecoveryError('Сначала привяжите Telegram.')
+            self.factors = {k: v for k, v in self.factors.items() if v['username'].casefold() != username.casefold()}
+            challenge = secrets.token_urlsafe(32)
+            code = str(secrets.randbelow(1000000)).zfill(6)
+            action = {'login': 'входа', 'enable': 'включения 2FA', 'disable': 'отключения 2FA'}[purpose]
+            try:
+                self.bot.send(chat['chat_id'], 'Код ' + action + ' Family Budget: ' + code + '\nДействует 5 минут. Никому не сообщайте код.')
+            except Exception:
+                raise RecoveryError('Не удалось отправить код. Повторите через минуту.', 503) from None
+            row = self.account(username)
+            self.factors[self.digest(challenge)] = dict(username=row['username'], purpose=purpose,
+                hash=self.digest(challenge + ':' + code), expires=time.time() + self.TTL,
+                attempts=0, password_hash=row['password_hash'])
+            return {'two_factor_required': True, 'challenge': challenge}
+
+    def verify_factor(self, payload, purpose, client, username=None):
+        with self.lock:
+            self.cleanup()
+            self.throttle('verify-factor:' + client, 30, 900)
+            challenge, code = payload.get('challenge'), payload.get('code')
+            if not isinstance(challenge, str) or len(challenge) > 128 or not isinstance(code, str) or len(code) > 128:
+                raise RecoveryError('Введите код из Telegram.')
+            key = self.digest(challenge)
+            item = self.factors.get(key)
+            if not item or item['purpose'] != purpose or (username and item['username'].casefold() != username.casefold()):
+                raise RecoveryError('Код неверный или истёк. Начните заново.')
+            item['attempts'] += 1
+            if not hmac.compare_digest(item['hash'], self.digest(challenge + ':' + code)):
+                if item['attempts'] >= self.MAX_ATTEMPTS:
+                    self.factors.pop(key, None)
+                raise RecoveryError('Код неверный или истёк.')
+            self.factors.pop(key, None)
+            row = self.account(item['username'])
+            if not row or row['password_hash'] != item['password_hash']:
+                raise RecoveryError('Пароль изменён. Начните заново.')
+            return item['username']
+
+    def request_setting(self, username, payload):
+        with self.lock:
+            self.throttle('setting:' + username.casefold(), 5, 300)
+            enabled = payload.get('enabled')
+            if not isinstance(enabled, bool):
+                raise RecoveryError('Выберите включение или отключение 2FA.')
+            row = self.account(username)
+            password = payload.get('password')
+            if not isinstance(password, str) or len(password) > 128 or not row or not hmac.compare_digest(self.auth.hash_password(password, row['salt']), row['password_hash']):
+                raise RecoveryError('Неверный текущий пароль.', 401)
+            return self.issue_factor(username, 'enable' if enabled else 'disable')
+
+    def confirm_setting(self, username, payload):
+        with self.lock:
+            if not isinstance(payload.get('enabled'), bool):
+                raise RecoveryError('Выберите включение или отключение 2FA.')
+            enabled = payload['enabled']
+            self.verify_factor(payload, 'enable' if enabled else 'disable', 'setting:' + username.casefold(), username)
+            with self.auth.users.connect() as db:
+                db.execute('UPDATE telegram_accounts SET two_factor=? WHERE username=?', (int(enabled), username))
+            self.factors = {k: v for k, v in self.factors.items() if v['username'].casefold() != username.casefold()}
+            self.links = {k: v for k, v in self.links.items() if v['username'].casefold() != username.casefold()}
+            return self.status(username)

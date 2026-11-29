@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Create an account for your family budget.">
 <title>Create account · Family Budget</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script src="/register.js" defer></script>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script src="/preferences.js"></script><script src="/register.js" defer></script>
 </head><body>
 <svg width="0" height="0" hidden aria-hidden="true"><defs>
 <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h12v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-3"/><path d="M21 9H5a2 2 0 0 1-2-2"/><path d="M21 9v6h-4a3 3 0 0 1 0-6z"/></symbol>
@@ -28,10 +28,11 @@
 </defs></svg><header><div class="bar-in"><a class="brand" href="/"><span class="logo">₸</span>Family Budget</a><span class="badge"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Shared family budget</span></div></header>
 <main class="login-layout"><section class="login-intro"><h1>Your family budget,<br>under shared control</h1><p class="muted">Your household's income, expenses and balance in one place.</p><div class="login-features"><span><span class="chip"><svg class="i" aria-hidden="true"><use href="#i-wallet"/></svg></span>Log spending in seconds</span><span><span class="chip"><svg class="i" aria-hidden="true"><use href="#i-chart"/></svg></span>See where your money goes</span><span><span class="chip"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg></span>Manage the budget together</span></div><div class="bill" aria-hidden="true"><span>₸</span><b>5 000</b></div></section>
 <section class="panel login-panel"><h2>Create your account</h2><p class="muted">Enter a username, phone number and password.</p>
-<form id="register-form"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="40" required placeholder="Choose a username">
+<p class="muted">New accounts start as Child. Parent can grant Parent access later.</p><form id="register-form"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="40" required placeholder="Choose a username">
 <label for="phone">Phone number</label><input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="40" required placeholder="+7 777 123 45 67" aria-describedby="phone-hint"><small class="hint" id="phone-hint">Include the country code. Link Telegram with a button after signing up.</small>
-<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required placeholder="At least 8 characters">
-<label for="password-repeat">Repeat password</label><input id="password-repeat" name="password_repeat" type="password" autocomplete="new-password" minlength="8" maxlength="128" required placeholder="Enter the password again">
+<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" pattern="(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]).*" aria-describedby="password-rules" required>
+<small class="hint" id="password-rules">Use 10 to 128 characters including an uppercase English letter, a lowercase English letter, a digit, and a special character such as ! or #.</small>
+<label for="password-repeat">Repeat password</label><input id="password-repeat" name="password_repeat" type="password" autocomplete="new-password" minlength="10" maxlength="128" required placeholder="Enter the password again">
 <button id="register" type="submit">Create account</button><button id="back" class="secondary" type="button">Back to sign in</button><p id="login-message" role="status" aria-live="polite"></p></form>
 <p class="login-note">Usernames are unique. Different people may use the same password.</p></section></main>
 </body></html>

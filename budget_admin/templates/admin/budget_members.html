@@ -1,0 +1,16 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Панель управления</a> › Участники семьи</div>{% endblock %}
+{% block content %}
+<div class="module">
+  <table>
+    <thead><tr><th>Участник</th><th>Роль</th><th>Статус</th><th>Действия</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">{{ built_in }}</th><td>Parent</td><td>Встроенный аккаунт</td><td>Защищён</td></tr>
+      {% for member in members %}
+      <tr><th scope="row">{{ member.username }}</th><td>{{ member.role }}</td><td>{{ member.state_label }}</td>
+        <td><a href="{% url 'admin:budget_member_change' member.id %}">Изменить роль или статус</a></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
