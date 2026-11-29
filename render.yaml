@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: family-budget-demo
+    runtime: python
+    plan: free
+    buildCommand: python -m unittest
+    startCommand: python app.py --demo --host 0.0.0.0 --port $PORT --db /tmp/family-budget-demo.sqlite3
+    healthCheckPath: /

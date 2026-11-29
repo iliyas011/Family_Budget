@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Shared family budget: income, expenses and balance.">
 <title>Family Budget</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script src="/preferences.js"></script><script src="/demo.js" defer></script><script src="/app.js" defer></script><script src="/family-play.js" defer></script>
 </head><body>
 <svg width="0" height="0" hidden aria-hidden="true"><defs>
 <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h12v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-3"/><path d="M21 9H5a2 2 0 0 1-2-2"/><path d="M21 9v6h-4a3 3 0 0 1 0-6z"/></symbol>
@@ -25,8 +25,12 @@
 <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
 <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/></symbol>
 <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-plane" viewBox="0 0 24 24"><path d="M21 3 3 10.5l6 2.5 2.5 6L14 14l5-4z"/><path d="m9 13 5-3"/></symbol>
+<symbol id="i-gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8C9 8 8 4.5 10.5 4.5 12.5 4.5 12 8 12 8zM12 8c3 0 4-3.5 1.5-3.5C11.5 4.5 12 8 12 8z"/></symbol>
+<symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></symbol>
+<symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4"/></symbol>
 </defs></svg>
-<header><div class="bar-in"><a class="brand" href="/"><span class="logo">₸</span>Family Budget</a><span class="badge"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Shared family budget</span><div class="account-controls"><span class="avatar" id="avatar" aria-hidden="true"></span><span id="account-name"></span><button id="logout" type="button"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg>Sign out</button></div></div></header>
+<header><div class="bar-in"><a class="brand" href="/"><span class="logo">₸</span>Family Budget</a><span class="badge"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Shared family budget</span><div class="account-controls"><span class="avatar" id="avatar" aria-hidden="true"></span><span id="account-name" translate="no"></span><span id="account-role" class="count"></span><a id="admin-link" href="/admin/" hidden>Админ-панель</a><button id="logout" type="button"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg>Sign out</button></div></div></header>
 <main>
   <section class="intro"><div><h1>Your family budget</h1><p class="muted">Income, expenses and balance, in one place for the whole household.</p></div><div class="local"><span class="dot"></span>Saved on this computer</div></section>
   <section class="panel report-filters"><h2>Money report filters</h2>
@@ -34,14 +38,32 @@
       <label>Month<input name="month" type="month"></label>
       <label>From date<input name="from" type="date"></label>
       <label>To date<input name="to" type="date"></label>
-      <label>Type<select name="kind"><option value="">All types</option value="income">Income</option><option value="expense">Expense</option></select></label>
+      <label>Type<select name="kind"><option value="">All types</option><option value="income">Income</option><option value="expense">Expense</option></select></label>
       <label>Category<select name="category" id="filter-category"><option value="">All categories</option></select></label>
       <label>Minimum, ₸<input name="min" type="number" min="0" max="1000000000" step="0.01"></label>
       <label>Maximum, ₸<input name="max" type="number" min="0" max="1000000000" step="0.01"></label>
       <label>Note contains<input name="q" type="search" maxlength="120" placeholder="Search notes"></label>
-      <label>Sort by<select name="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="amount_desc">Largest amount</option><option value="amount_asc">Smallest amount</option></select></label>
       <div class="filter-actions"><button type="submit">Apply filters</button><button type="reset">Reset</button></div>
     </form><p id="filter-status" role="status" aria-live="polite">All transactions</p>
+  </section>
+  <section class="panel compare-panel" aria-labelledby="compare-heading">
+    <div class="section-head"><h2 id="compare-heading">Compare Report</h2><span class="count">Monthly expenses</span></div>
+    <p class="muted">Compare total expenses for two months. Report filters do not affect this comparison.</p>
+    <form id="compare-form" class="compare-form">
+      <label>First month<input id="compare-a" name="month_a" type="month" required></label>
+      <label>Second month<input id="compare-b" name="month_b" type="month" required></label>
+      <button id="compare-button" type="submit">Compare</button>
+    </form>
+    <p id="compare-message" role="status" aria-live="polite"></p>
+    <div id="compare-results" class="compare-results" hidden aria-live="polite">
+      <article><span id="compare-label-a"></span><strong id="compare-total-a"></strong></article>
+      <article><span id="compare-label-b"></span><strong id="compare-total-b"></strong></article>
+      <article><span>Difference · second minus first</span><strong id="compare-difference"></strong></article>
+      <article><span>Change from first month</span><strong id="compare-percent"></strong></article>
+    </div>
+    <div id="compare-category-wrap" class="table-scroll" hidden>
+      <table><caption>Expense comparison by category</caption><thead><tr><th>Category</th><th>First month</th><th>Second month</th><th>Difference</th></tr></thead><tbody id="compare-category-rows"></tbody></table>
+    </div>
   </section>
   <section class="summary" aria-label="Budget summary">
     <article class="balance"><div class="chip"><svg class="i" aria-hidden="true"><use href="#i-wallet"/></svg></div><div class="card-label">Balance</div><strong id="balance">—</strong><small>Selected report: income minus expenses</small></article>
@@ -49,14 +71,77 @@
     <article><div class="chip out"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg></div><div class="card-label">Expenses</div><strong id="expense">—</strong><small>Money spent</small></article>
   </section>
   <div id="load-error" class="error" role="alert" hidden></div>
+  <section class="panel family-play" id="family-play" aria-labelledby="family-play-heading" hidden>
+    <div class="section-head"><h2 id="family-play-heading">Семейные челленджи</h2><a href="#family-leaderboard">Рейтинг</a></div>
+    <div class="family-play-grid">
+      <article class="family-card">
+        <h3>Финансовый ранг</h3>
+        <p id="family-xp" class="family-score"></p>
+        <label for="family-level-progress">Прогресс до следующего уровня</label>
+        <progress id="family-level-progress" max="200" value="0"></progress>
+        <p class="hint">+10 XP за расход, записанный в день покупки · +100 XP за завершённый месяц в плюсе · +150 XP за цель или квест</p>
+      </article>
+      <article class="family-card" id="family-leaderboard">
+        <h3>Рейтинг сбережений</h3>
+        <p class="hint">Считаем долю личного лимита, которую удалось сохранить.</p>
+        <form id="family-limit-form" class="family-inline">
+          <label>Личный лимит на этот месяц, ₸ <input name="limit" inputmode="decimal" maxlength="13" required></label>
+          <button type="submit">Установить</button>
+        </form>
+        <p id="family-current-limit" hidden></p>
+        <label>Месяц <input id="family-month" type="month" required></label>
+        <div class="table-scroll"><table>
+          <thead><tr><th>Участник</th><th>Сэкономлено</th></tr></thead>
+          <tbody id="family-ranking"></tbody>
+        </table></div>
+        <p class="hint" id="family-no-ranking" hidden>На этот месяц ещё никто не установил лимит.</p>
+      </article>
+    </div>
+    <details id="family-create" hidden>
+      <summary>Создать челлендж или квест</summary>
+      <form id="family-create-form" class="family-create-grid">
+        <label>Название <input name="name" maxlength="60" placeholder="Например, неделя без фастфуда" required></label>
+        <label>Тип <select name="kind"><option value="avoid">Без трат</option><option value="reduce">Снижение трат</option><option value="quest">Совместные накопления</option></select></label>
+        <label>Период <select name="period"><option value="week">7 дней</option><option value="month">Календарный месяц</option></select></label>
+        <label>Дата старта <input name="start_date" type="date" required></label>
+        <label id="family-category-field">Категория <select name="category"></select></label>
+        <label id="family-keyword-field">Слово в заметке или описании (по желанию) <input name="keyword" maxlength="60" placeholder="Например, такси"></label>
+        <label id="family-percent-field" hidden>Снижение, % <input name="percent" type="number" min="1" max="100" step="1" value="20"></label>
+        <label id="family-target-field" hidden>Цель накоплений, ₸ <input name="target" inputmode="decimal" maxlength="13"></label>
+        <div><button type="submit">Создать</button></div>
+      </form>
+    </details>
+    <p id="family-message" role="status" aria-live="polite"></p>
+    <div id="family-challenges" class="family-play-grid"></div>
+  </section>
+  <section class="panel achievements" aria-labelledby="achievements-heading">
+    <div class="section-head"><h2 id="achievements-heading">Budget achievements</h2><span id="achievement-count" class="count"></span></div>
+    <progress id="achievement-progress" aria-label="Achievements unlocked" max="3" value="0"></progress>
+    <ul id="achievement-list"></ul>
+  </section>
+  <section class="panel goals-panel" aria-labelledby="goals-heading">
+    <div class="section-head"><h2 id="goals-heading">Savings goals</h2><span id="goals-count" class="count"></span></div>
+    <p class="muted">Set a goal, for example a car or a trip to Dubai, and watch the progress grow.</p>
+    <form id="goal-form" class="goal-form">
+      <label>Goal<input id="goal-name" name="name" type="text" maxlength="60" placeholder="For example, Car, Trip to Dubai" required></label>
+      <label>Target, ₸<input id="goal-target" name="target" type="text" inputmode="decimal" maxlength="13" placeholder="For example, 5000000" required></label>
+      <label>Deadline <span class="optional">optional</span><input id="goal-deadline" name="deadline" type="date"></label>
+      <label>Icon<select id="goal-icon" name="icon"><option value="target">Goal</option><option value="car">Car</option><option value="plane">Trip</option><option value="home">Home</option><option value="laptop">Gadget</option><option value="gift">Gift</option></select></label>
+      <button type="submit" class="goal-add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add goal</button>
+    </form>
+    <p id="goal-message" role="status" aria-live="polite"></p>
+    <div id="goals-list" class="goals-list"></div>
+    <div id="goals-empty" class="empty" hidden><strong>No goals yet</strong>Add your first savings goal above.</div>
+  </section>
   <div class="workspace">
-    <section class="panel entry"><h2 id="entry-title">New transaction</h2><p class="muted">Add an income or an expense.</p>
+    <section class="panel entry"><h2 id="entry-heading">New transaction</h2><p class="muted">Add an income or an expense.</p>
       <form id="entry-form">
         <fieldset class="kind"><legend>Transaction type</legend><label><input type="radio" name="kind" value="expense" checked><svg class="i" aria-hidden="true"><use href="#i-down"/></svg>Expense</label><label><input type="radio" name="kind" value="income"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg>Income</label></fieldset>
         <label for="amount">Amount, ₸</label><input id="amount" name="amount" type="text" inputmode="decimal" placeholder="For example, 2500" maxlength="13" required aria-describedby="amount-hint"><small class="hint" id="amount-hint">No spaces: 2500 or 2500.50</small>
         <div class="form-row"><div><label for="category">Category</label><select id="category" name="category" required></select></div><div><label for="date">Date</label><input id="date" name="date" type="date" required></div></div>
+        <div id="other-description-field" hidden><label for="category-description">What did you spend money on?</label><input id="category-description" name="category_description" type="text" maxlength="120" placeholder="For example, Cinema, Clothes, Medicine"><small class="hint">Required for Other expenses.</small></div>
         <label for="note">Note <span class="optional">optional</span></label><input id="note" name="note" type="text" maxlength="120" placeholder="For example, weekly groceries">
-        <button id="save" type="submit" disabled><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Save transaction</button><button id="cancel-edit" type="button" hidden>Cancel edit</button><p id="form-message" role="status" aria-live="polite"></p>
+        <button id="save" type="submit" disabled><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Save transaction</button><button id="cancel-edit" type="button" class="secondary" hidden>Cancel edit</button><p id="form-message" role="status" aria-live="polite"></p><p id="entry-limit-warning" role="status"></p>
       </form>
     </section>
     <section class="panel records"><div class="section-head"><h2>Transactions</h2><span id="count" class="count">—</span></div>
@@ -65,10 +150,114 @@
       <p class="table-note">The list, totals and charts use the same filters.</p>
     </section>
   </div>
+  <section class="panel trash-panel" aria-labelledby="trash-heading">
+    <div class="section-head"><h2 id="trash-heading">Trash</h2><span id="trash-count" class="count"></span></div>
+    <p class="muted">Deleted transactions are kept here. Restore them or delete them forever.</p>
+    <ul class="tx-list trash-list" id="trash-list"></ul>
+    <div id="trash-empty" class="empty" hidden><strong>Trash is empty</strong>Deleted transactions will appear here.</div>
+    <button id="trash-empty-btn" type="button" class="secondary trash-empty-btn" hidden>Empty trash</button>
+  </section>
+  <section class="panel detailed-report" aria-labelledby="detailed-heading">
+    <div class="section-head"><h2 id="detailed-heading">Detailed Report</h2><span class="count" id="report-scope"></span></div>
+    <p class="muted">Uses the filters above. All amounts and tables refer to the same visible transactions.</p>
+    <div class="report-stats"><article><span>Average expense</span><strong id="report-average"></strong></article><article><span>Largest expense</span><strong id="report-largest"></strong></article><article><span>Expense records</span><strong id="report-expense-count"></strong></article></div>
+    <details open><summary>By category</summary><div class="table-scroll"><table><thead><tr><th>Type</th><th>Category</th><th>Records</th><th>Total, ₸</th></tr></thead><tbody id="report-categories"></tbody></table></div></details>
+    <details><summary>By month</summary><div class="table-scroll"><table><thead><tr><th>Month</th><th>Income</th><th>Expenses</th><th>Balance</th><th>Records</th></tr></thead><tbody id="report-months"></tbody></table></div></details>
+    <details><summary>By member</summary><div class="table-scroll"><table><thead><tr><th>Author</th><th>Income</th><th>Expenses</th><th>Balance</th><th>Records</th></tr></thead><tbody id="report-members"></tbody></table></div></details>
+    <details open><summary>All transaction details</summary><div class="table-scroll"><table><thead><tr><th>Date</th><th>Author</th><th>Type</th><th>Category</th><th>Amount, ₸</th><th>Description</th><th>Note</th><th>Actions</th></tr></thead><tbody id="report-transactions"></tbody></table></div></details>
+    <p id="report-empty" class="muted" hidden>No matching transactions</p>
+  </section>
+  <section class="panel members-panel" id="members-panel" hidden>
+    <h2>Family members</h2><p class="muted">New accounts start as Child. Only Parent can change other members' roles.</p>
+    <div id="members-list"></div><p id="members-message" role="status" aria-live="polite"></p>
+  </section>
   <section class="panel analytics"><div><h2>Where your money goes</h2><p class="muted">Each category's share of expenses</p><div id="donut" class="donut"></div></div><div id="category-chart" aria-label="Expenses by category"></div></section>
-  <section class="panel settings"><div class="head"><div class="chip"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></div><div><h2>Telegram password recovery</h2><p id="telegram-status" role="status">Checking connection…</p></div></div>
-    <div><form id="telegram-form"><div><label for="link-password">Current password</label><input id="link-password" name="password" type="password" autocomplete="current-password" maxlength="128" required></div><button id="link-telegram" type="submit">Link Telegram</button></form>
-    <p><a id="telegram-link" hidden target="_blank" rel="noopener noreferrer">Open the bot and press Start</a></p></div></section>
+  
+  <section class="panel limits-section">
+    <h2>Category Spending Limits</h2>
+    <p class="muted">Monthly category limits apply to the whole family. Expenses that would exceed a limit are blocked.</p>
+    <form id="limits-form" class="filter-grid" hidden>
+      <label>Category<select id="limit-category" name="category" required></select></label>
+      <label>Limit Amount, ₸<input id="limit-amount" name="limit" type="text" inputmode="decimal" placeholder="e.g. 30000" required></label>
+      <div class="filter-actions"><button id="limit-save" type="submit">Save Limit</button></div>
+    </form>
+    <p id="limits-all-set" class="muted" hidden>Every expense category already has a limit.</p>
+    <p id="limits-period" class="muted"></p>
+    <div id="limits-list"></div>
+    <p id="limits-message" role="status"></p>
+    <dialog id="limit-delete-dialog" class="panel confirm-dialog" aria-labelledby="limit-delete-heading">
+      <h3 id="limit-delete-heading">Remove limit</h3>
+      <p id="limit-delete-category"></p>
+      <form id="limit-delete-form" class="confirm-form">
+        <label for="limit-delete-password">Current password</label>
+        <input id="limit-delete-password" type="password" autocomplete="current-password" maxlength="128" required autofocus>
+        <p id="limit-delete-error" class="error confirm-error" role="alert"></p>
+        <div class="filter-actions">
+          <button id="limit-delete-cancel" type="button" class="secondary">Cancel</button>
+          <button id="limit-delete-confirm" type="submit">Remove limit</button>
+        </div>
+      </form>
+    </dialog>
+  </section>
+
+  <section class="panel settings"><div class="head"><div class="chip"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></div><div><h2>Telegram · Password recovery &amp; 2FA</h2><p id="telegram-status" role="status">Checking connection…</p></div></div>
+    <div><form id="telegram-form" hidden><div><label for="link-password">Current password</label><input id="link-password" name="password" type="password" autocomplete="current-password" maxlength="128" required></div><button id="link-telegram" type="submit">Link Telegram</button></form>
+    <p><a id="telegram-link" hidden target="_blank" rel="noopener noreferrer">Open the bot and press Start</a></p>
+    <button id="telegram-unlink" type="button" class="secondary" hidden aria-describedby="telegram-unlink-hint">Unlink Telegram</button>
+    <p id="telegram-unlink-hint" class="hint" hidden>Turn off 2FA before unlinking Telegram.</p>
+    <p id="telegram-unlink-message" role="status"></p></div>
+  </section>
+  <dialog id="telegram-unlink-dialog" class="panel confirm-dialog" aria-labelledby="telegram-unlink-heading">
+    <h3 id="telegram-unlink-heading">Unlink Telegram</h3>
+    <p class="muted">This turns off Telegram sign-in alerts and password recovery.</p>
+    <form id="telegram-unlink-form" class="confirm-form">
+      <label for="telegram-unlink-password">Current password</label>
+      <input id="telegram-unlink-password" type="password" autocomplete="current-password" maxlength="128" required autofocus>
+      <p id="telegram-unlink-error" class="error confirm-error" role="alert"></p>
+      <div class="filter-actions">
+        <button id="telegram-unlink-cancel" type="button" class="secondary">Cancel</button>
+        <button id="telegram-unlink-confirm" type="submit">Unlink Telegram</button>
+      </div>
+    </form>
+  </dialog>
+  <section id="two-factor-panel" class="panel settings" hidden>
+    <h2>Двухфакторная аутентификация</h2>
+    <p id="two-factor-status" role="status"></p>
+    <form id="two-factor-form">
+      <label for="two-factor-password">Текущий пароль</label>
+      <input id="two-factor-password" type="password" autocomplete="current-password" maxlength="128" required>
+      <div id="two-factor-code-row" hidden><label for="two-factor-code">Код из Telegram (6 цифр)</label>
+      <input id="two-factor-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></div>
+      <button id="two-factor-toggle" type="submit">Включить 2FA</button>
+      <button id="two-factor-cancel" type="button" hidden>Отмена</button>
+    </form><p id="two-factor-message" role="status"></p>
+  </section>
+  <section id="password-settings" class="panel settings" hidden>
+    <h2>Change password</h2>
+    <form id="password-change-form">
+      <label for="change-current">Current password</label>
+      <input id="change-current" name="current_password" type="password" autocomplete="current-password" maxlength="128" required>
+      <label for="change-new">New password</label>
+      <input id="change-new" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" pattern="(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]).*" aria-describedby="password-rules" required>
+      <small class="hint" id="password-rules">Use 10 to 128 characters including an uppercase English letter, a lowercase English letter, a digit, and a special character such as ! or #.</small>
+      <label for="change-repeat">Repeat password</label>
+      <input id="change-repeat" name="password_repeat" type="password" autocomplete="new-password" minlength="10" maxlength="128" required>
+      <button id="change-password-button" type="submit">Save new password</button>
+    </form>
+    <p id="password-change-message" role="status"></p>
+  </section>
   <footer><span>KZT · Shared family budget</span><span>Track, filter and review your budget</span></footer>
+  <section class="panel" id="kaspi-panel" hidden>
+    <h2>Импорт выписки Kaspi Gold</h2>
+    <p>Загрузи текстовую выписку PDF до 2 МБ. Проверь операции, выбери категории и подтверди импорт.</p>
+    <label for="kaspi-file">Выписка PDF</label>
+    <input id="kaspi-file" type="file" accept=".pdf,application/pdf">
+    <button id="kaspi-preview" type="button">Предпросмотр</button>
+    <p id="kaspi-status" role="status"></p>
+    <div class="table-scroll" id="kaspi-table" hidden>
+      <table><thead><tr><th>Выбрать</th><th>Дата</th><th>Сумма</th><th>Описание</th><th>Категория</th></tr></thead><tbody id="kaspi-rows"></tbody></table>
+    </div>
+    <button id="kaspi-confirm" type="button" hidden>Сохранить выбранные</button>
+  </section>
 </main>
 </body></html>
