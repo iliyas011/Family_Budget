@@ -73,6 +73,7 @@ async function deleteTransaction(id) {
   }
 }
 
+
 function spendingStatus(limit, spent) {
   const remaining = limit - spent;
   const t = window.BudgetUI.t;
