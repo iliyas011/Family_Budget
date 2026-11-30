@@ -955,7 +955,7 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 '/api/family-play/challenges': play.create,
                 '/api/family-play/contribute': play.contribute,
             }
-            if path not in family_routes and path not in public_routes + ('/api/logout', '/api/password/change', '/api/2fa/request', '/api/2fa/confirm', '/api/telegram/link', '/api/telegram/unlink', '/api/transactions', '/api/transactions/delete', '/api/transactions/update', '/api/members/role', '/api/limits', '/api/limits/delete', '/api/trash/restore', '/api/trash/purge', '/api/trash/empty', '/api/goals', '/api/goals/contribute', '/api/goals/delete'):
+            if path not in family_routes and path not in public_routes + ('/api/logout', '/api/password/change', '/api/2fa/request', '/api/2fa/confirm', '/api/telegram/link', '/api/telegram/unlink', '/api/transactions', '/api/transactions/delete', '/api/transactions/update', '/api/kaspi/preview', '/api/kaspi/import', '/api/members/role', '/api/limits', '/api/limits/delete', '/api/trash/restore', '/api/trash/purge', '/api/trash/empty', '/api/goals', '/api/goals/contribute', '/api/goals/delete'):
                 return self.send(404, {'error': 'Route not found.'})
 
             if path not in public_routes and not auth.authenticated(self.token()):
@@ -966,7 +966,7 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 length = int(self.headers.get('Content-Length', '0'))
             except ValueError:
                 return self.send(400, {'error': 'Invalid request size.'})
-            if not 0 < length <= 8192:
+            if not 0 < length <= (2_720_000 if path in ('/api/kaspi/preview', '/api/kaspi/import') else 8192):
                 return self.send(413, {'error': 'Request is empty or too large.'})
             try:
                 payload = json.loads(self.rfile.read(length))
