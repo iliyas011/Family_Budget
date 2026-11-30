@@ -856,16 +856,22 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                     return self.send(400, {'error': str(error)})
                 except sqlite3.Error:
                     return self.send(503, {'error': 'Database unavailable. Please try again.'})
-            if path == '/api/compare':
+            if path == '/api/categories':
+                return self.send(200, CATEGORIES)
+            
+            if path == '/api/limits':
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if not query:
+                    return self.send(200, store.get_limits())
                 try:
-                    query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    if set(query) != {'month_a', 'month_b'} or any(len(v) != 1 for v in query.values()):
-                        raise ValidationError('Select two valid months in YYYY-MM format.')
-                    return self.send(200, store.compare(query['month_a'][0], query['month_b'][0], actor=self.actor()))
+                    if set(query) != {'month'} or len(query['month']) != 1:
+                        raise ValidationError('Use YYYY-MM for month.')
+                    return self.send(200, store.limit_usage(query['month'][0], self.actor()))
                 except ValidationError as error:
                     return self.send(400, {'error': str(error)})
                 except sqlite3.Error:
                     return self.send(503, {'error': 'Database unavailable. Please try again.'})
+
             if path == '/api/members':
                 if self.server.demo:
                     return self.send(403, {'error': 'This read-only demo does not accept changes.'})
