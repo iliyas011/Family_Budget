@@ -129,6 +129,17 @@ class BudgetStore:
             raise ValidationError('A custom description is only allowed for Other expenses.')
         return values, description
 
+    @staticmethod
+    def duplicate_row(db, owner, values, description, exclude_id=0):
+        return db.execute('''
+            SELECT t.*, COALESCE(c.description, '') AS category_description
+            FROM transactions t LEFT JOIN category c ON c.transaction_id = t.id
+            WHERE t.deleted_at IS NULL AND t.id != ? AND t.owner = ? COLLATE NOCASE
+              AND t.kind=? AND t.category=? AND t.amount_minor=? AND t.date=? AND t.note=?
+              AND COALESCE(c.description, '')=?
+            ORDER BY t.id LIMIT 1
+        ''', (exclude_id, owner, *values, description)).fetchone()
+
     def add(self, payload, actor=None, reject_duplicate=False):
         values, description = self.entry_values(payload)
         owner = actor['username'] if actor else 'family'
@@ -152,6 +163,66 @@ class BudgetStore:
                 if values[0] == 'expense' and values[3] == local_today().isoformat():
                     award(db, owner, 'expense', transaction_id, 10)
             return row
+
+    def import_kaspi(self, digest, rows, selection, actor):
+        if not isinstance(selection, dict) or not selection:
+            raise ValidationError('Select at least one transaction.')
+        selected = []
+        for key, category in selection.items():
+            if not re.fullmatch(r'[0-9]{1,3}', key) or int(key) >= len(rows) or str(int(key)) != key:
+                raise ValidationError('Invalid selection.')
+            row = dict(rows[int(key)], category=category)
+            if category == 'Басқа шығыс':
+                row['category_description'] = row['note']
+            selected.append((int(key), self.entry_values(row)))
+        owner = actor['username']
+        added = duplicates = 0
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for index, (values, description) in selected:
+                result = db.execute(
+                    'INSERT OR IGNORE INTO kaspi_imports VALUES (?, ?, ?)', (owner, digest, index))
+                if not result.rowcount:
+                    duplicates += 1
+                    continue
+                if self.duplicate_row(db, owner, values, description):
+                    duplicates += 1
+                    continue
+                self.check_expense_limit(db, *values[:4])
+                cur = db.execute('INSERT INTO transactions (kind, category, amount_minor, date, note, owner) VALUES (?, ?, ?, ?, ?, ?)', (*values, owner))
+                if description:
+                    db.execute('INSERT INTO category (transaction_id, description) VALUES (?, ?)', (cur.lastrowid, description))
+                created = dict(db.execute('SELECT * FROM transactions WHERE id=?', (cur.lastrowid,)).fetchone())
+                created['category_description'] = description
+                self.record_version(db, created, 'created', owner)
+                log_activity(db, owner, 'transaction_create', cur.lastrowid)
+                added += 1
+        return {'added': added, 'duplicates': duplicates}
+
+    @staticmethod
+    def record_version(db, row, action, actor):
+        db.execute('''
+            INSERT INTO transaction_versions
+                (transaction_id, version, action, actor, kind, category,
+                 amount_minor, date, note, category_description)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (row['id'], row['version'], action, actor, row['kind'], row['category'],
+              row['amount_minor'], row['date'], row['note'], row['category_description']))
+
+    def history(self, transaction_id, actor=None):
+        transaction_id = self.checked_id(transaction_id)
+        with self.connect() as db:
+            row = db.execute('SELECT * FROM transactions WHERE id=? AND deleted_at IS NULL',
+                             (transaction_id,)).fetchone()
+            if row is None:
+                raise LookupError('Transaction not found.')
+            if actor and actor['role'] == 'child' and not self.can_edit(row, actor):
+                raise PermissionError('You can only view your own transactions.')
+            return [dict(version) for version in db.execute('''
+                SELECT version, action, actor, changed_at, kind, category, amount_minor,
+                       date, note, category_description
+                FROM transaction_versions WHERE transaction_id=? ORDER BY version DESC
+            ''', (transaction_id,))]
 
     def snapshot(self, filters=None, actor=None):
         with self.connect() as db:
@@ -282,7 +353,10 @@ class BudgetStore:
                 return False
             for value in values:
                 self.check_expense_limit(db, *value[:4])
-                db.execute('INSERT INTO transactions (kind, category, amount_minor, date, note) VALUES (?, ?, ?, ?, ?)', value)
+                cur = db.execute('INSERT INTO transactions (kind, category, amount_minor, date, note) VALUES (?, ?, ?, ?, ?)', value)
+                created = dict(db.execute('SELECT * FROM transactions WHERE id=?', (cur.lastrowid,)).fetchone())
+                created['category_description'] = ''
+                self.record_version(db, created, 'created', created['owner'])
         return True
 
     @staticmethod
@@ -295,7 +369,7 @@ class BudgetStore:
     def can_edit(row, actor):
         return actor is None or actor['role'] == 'parent' or row['owner'].casefold() == actor['username'].casefold()
 
-    def update(self, transaction_id, payload, actor=None):
+    def update(self, transaction_id, payload, actor=None, reject_duplicate=False):
         transaction_id = self.checked_id(transaction_id)
         values, description = self.entry_values(payload)
         with self.connect() as db:
@@ -305,13 +379,25 @@ class BudgetStore:
                 raise LookupError('Transaction not found.')
             if not self.can_edit(row, actor):
                 raise PermissionError('You can only change your own transactions.')
+            previous_description = db.execute('SELECT description FROM category WHERE transaction_id=?',
+                                              (transaction_id,)).fetchone()
+            if tuple(row[key] for key in ('kind', 'category', 'amount_minor', 'date', 'note')) == values \
+                    and (previous_description['description'] if previous_description else '') == description:
+                return dict(row, category_description=description)
+            if reject_duplicate and self.duplicate_row(db, row['owner'], values, description, transaction_id):
+                raise ValidationError('This transaction already exists.')
             self.check_expense_limit(db, *values[:4], previous=row)
-            db.execute('UPDATE transactions SET kind=?, category=?, amount_minor=?, date=?, note=? WHERE id=?', (*values, transaction_id))
+            changed_by = actor['username'] if actor else 'family'
+            db.execute('''UPDATE transactions
+                          SET kind=?, category=?, amount_minor=?, date=?, note=?,
+                              version=version+1, updated_by=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                          WHERE id=?''', (*values, changed_by, transaction_id))
             db.execute('DELETE FROM category WHERE transaction_id=?', (transaction_id,))
             if description:
                 db.execute('INSERT INTO category(transaction_id, description) VALUES (?, ?)', (transaction_id, description))
             result = dict(db.execute('SELECT * FROM transactions WHERE id=?', (transaction_id,)).fetchone())
             result['category_description'] = description
+            self.record_version(db, result, 'edited', changed_by)
             if actor:
                 log_activity(db, actor['username'], 'transaction_update', transaction_id)
             return result
@@ -466,7 +552,8 @@ class BudgetStore:
             if actor:
                 log_activity(db, actor['username'], 'goal_delete', row['id'])
 
-        def get_limits(self):
+    # limit 
+    def get_limits(self):
         with self.connect() as db:
             rows = db.execute('SELECT category, limit_minor FROM category_limits').fetchall()
             return {row['category']: row['limit_minor'] for row in rows}
@@ -546,7 +633,6 @@ class BudgetStore:
             if actor:
                 log_activity(db, actor['username'], 'category_limit_set', category)
         return {'category': category, 'limit_minor': minor}
-
 
 
 class UserStore:
@@ -846,6 +932,20 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                     return self.send(303, b'', headers={'Location': '/login'})
             elif path.startswith('/api/') and not self.server.demo and not signed_in:
                 return self.send(401, {'error': 'Please sign in to continue.'})
+            if path == '/api/transactions/history':
+                try:
+                    query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(query) != {'id'} or len(query['id']) != 1 or not re.fullmatch(r'[1-9][0-9]*', query['id'][0]):
+                        raise ValidationError('Invalid transaction ID.')
+                    return self.send(200, store.history(int(query['id'][0]), actor=self.actor()))
+                except ValidationError as error:
+                    return self.send(400, {'error': str(error)})
+                except PermissionError as error:
+                    return self.send(403, {'error': str(error)})
+                except LookupError as error:
+                    return self.send(404, {'error': str(error)})
+                except sqlite3.Error:
+                    return self.send(503, {'error': 'Database unavailable. Please try again.'})
             if path in ('/api/budget', '/api/report'):
                 try:
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
@@ -856,22 +956,16 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                     return self.send(400, {'error': str(error)})
                 except sqlite3.Error:
                     return self.send(503, {'error': 'Database unavailable. Please try again.'})
-            if path == '/api/categories':
-                return self.send(200, CATEGORIES)
-            
-            if path == '/api/limits':
-                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                if not query:
-                    return self.send(200, store.get_limits())
+            if path == '/api/compare':
                 try:
-                    if set(query) != {'month'} or len(query['month']) != 1:
-                        raise ValidationError('Use YYYY-MM for month.')
-                    return self.send(200, store.limit_usage(query['month'][0], self.actor()))
+                    query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(query) != {'month_a', 'month_b'} or any(len(v) != 1 for v in query.values()):
+                        raise ValidationError('Select two valid months in YYYY-MM format.')
+                    return self.send(200, store.compare(query['month_a'][0], query['month_b'][0], actor=self.actor()))
                 except ValidationError as error:
                     return self.send(400, {'error': str(error)})
                 except sqlite3.Error:
                     return self.send(503, {'error': 'Database unavailable. Please try again.'})
-
             if path == '/api/members':
                 if self.server.demo:
                     return self.send(403, {'error': 'This read-only demo does not accept changes.'})
@@ -930,6 +1024,7 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                       '/register.js': ('register.js', 'text/javascript; charset=utf-8'),
                       '/demo.js': ('demo.js', 'text/javascript; charset=utf-8'),
                       '/family-play.js': ('family-play.js', 'text/javascript; charset=utf-8'),
+                      '/dashboard-nav.js': ('dashboard-nav.js', 'text/javascript; charset=utf-8'),
                       '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
                       '/style.css': ('style.css', 'text/css; charset=utf-8')}
             if path not in static:
@@ -978,6 +1073,12 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValidationError('The request must be a JSON object.')
+                if path in ('/api/kaspi/preview', '/api/kaspi/import'):
+                    from kaspi_import import read_statement
+                    digest, rows, skipped = read_statement(payload.get('pdf'))
+                    if path.endswith('/preview'):
+                        return self.send(200, {'rows': rows, 'skipped': skipped})
+                    return self.send(200, store.import_kaspi(digest, rows, payload.get('selection'), self.actor()))
                 if path in family_routes:
                     status = 201 if path.endswith('/challenges') else 200
                     return self.send(status, family_routes[path](payload, self.actor()))
@@ -1036,7 +1137,7 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                         log_activity(db, actor['username'], 'role_change', role['username'])
                     return self.send(200, role)
                 if path == '/api/transactions/update':
-                    return self.send(200, store.update(payload.get('id'), payload, actor=self.actor()))
+                    return self.send(200, store.update(payload.get('id'), payload, actor=self.actor(), reject_duplicate=True))
                 if path == '/api/transactions/delete':
                     tx_id = payload.get('id')
                     if not isinstance(tx_id, int):
@@ -1057,6 +1158,7 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                         recovery.verify_current_password(username, payload.get('password'))
                         store.delete_limit(payload.get('category'), actor)
                     return self.send(200, {'ok': True})
+
                 # trash and goals
                 if path in ('/api/trash/restore', '/api/trash/purge'):
                     tx_id = payload.get('id')
@@ -1076,7 +1178,8 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                     store.delete_goal(payload['id'], actor=self.actor())
                     return self.send(200, {'ok': True})
 
-                return self.send(201, store.add(payload, actor=self.actor()))
+                transaction = store.add(payload, actor=self.actor(), reject_duplicate=True)
+                return self.send(200 if transaction['duplicate'] else 201, transaction)
             except (json.JSONDecodeError, UnicodeDecodeError):
                 return self.send(400, {'error': 'Invalid JSON.'})
             except RecoveryError as error:
