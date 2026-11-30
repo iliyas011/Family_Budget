@@ -235,7 +235,6 @@ caption { text-align:left; font-weight:700; padding:8px 0; }
 @media(max-width:560px) { .goal-form { grid-template-columns:1fr; } .goals-list { grid-template-columns:1fr; } }
 .readonly-demo .trash-item .transaction-actions, .readonly-demo .goal-contribute { display:none; }
 
-
 .tx .transaction-author{margin-top:4px;color:var(--ink)}
 .transaction-author strong{font-weight:650}
 #limits-period{margin-top:16px}
