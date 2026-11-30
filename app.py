@@ -395,7 +395,6 @@ class BudgetStore:
             return len(ids)
 
 
-    # goals
     @staticmethod
     def parse_money(value, minimum=1):
         if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,10}([.,][0-9]{1,2})?', value.strip()):
@@ -437,6 +436,8 @@ class BudgetStore:
         with self.connect() as db:
             cur = db.execute('INSERT INTO goals (name, icon, target_minor, deadline, owner) VALUES (?, ?, ?, ?, ?)',
                              (name.strip(), icon, target, deadline, owner))
+            if actor:
+                log_activity(db, owner, 'goal_create', cur.lastrowid)
             return self.goal_row(db.execute('SELECT * FROM goals WHERE id=?', (cur.lastrowid,)).fetchone())
 
     def _goal(self, db, goal_id, actor):
@@ -457,6 +458,10 @@ class BudgetStore:
             if saved > 100_000_000_000:
                 raise ValidationError('Amount must be between 0.01 and 1,000,000,000 KZT.')
             db.execute('UPDATE goals SET saved_minor=? WHERE id=?', (saved, row['id']))
+            if actor:
+                log_activity(db, actor['username'], 'goal_contribute', row['id'])
+                if row['saved_minor'] < row['target_minor'] <= saved:
+                    award(db, row['owner'], 'goal', row['id'], 150)
             return self.goal_row(db.execute('SELECT * FROM goals WHERE id=?', (row['id'],)).fetchone())
 
     def delete_goal(self, goal_id, actor=None):
@@ -464,6 +469,8 @@ class BudgetStore:
             db.execute('BEGIN IMMEDIATE')
             row = self._goal(db, goal_id, actor)
             db.execute('DELETE FROM goals WHERE id=?', (row['id'],))
+            if actor:
+                log_activity(db, actor['username'], 'goal_delete', row['id'])
 
     # limit 
     def get_limits(self):
@@ -492,6 +499,7 @@ class BudgetStore:
                 ORDER BY limits.category
             ''', (month, owner, owner)).fetchall()
         return [dict(row) for row in rows]
+
 
     @staticmethod
     def check_expense_limit(db, kind, category, amount, day, previous=None):
