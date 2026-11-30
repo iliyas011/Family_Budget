@@ -129,11 +129,15 @@ class BudgetStore:
             raise ValidationError('A custom description is only allowed for Other expenses.')
         return values, description
 
-    def add(self, payload, actor=None):
+    def add(self, payload, actor=None, reject_duplicate=False):
         values, description = self.entry_values(payload)
         owner = actor['username'] if actor else 'family'
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            if reject_duplicate:
+                existing = self.duplicate_row(db, owner, values, description)
+                if existing:
+                    return dict(existing, duplicate=True)
             self.check_expense_limit(db, *values[:4])
             cur = db.execute('INSERT INTO transactions (kind, category, amount_minor, date, note, owner) VALUES (?, ?, ?, ?, ?, ?)', (*values, owner))
             transaction_id = cur.lastrowid
@@ -141,6 +145,8 @@ class BudgetStore:
                 db.execute('INSERT INTO category (transaction_id, description) VALUES (?, ?)', (transaction_id, description))
             row = dict(db.execute('SELECT * FROM transactions WHERE id = ?', (transaction_id,)).fetchone())
             row['category_description'] = description
+            row['duplicate'] = False
+            self.record_version(db, row, 'created', owner)
             if actor:
                 log_activity(db, owner, 'transaction_create', transaction_id)
                 if values[0] == 'expense' and values[3] == local_today().isoformat():
