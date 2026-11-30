@@ -114,7 +114,7 @@ class Recovery:
     def digest(self, value):
         return hmac.new(self.key, value.encode(), hashlib.sha256).hexdigest()
 
-      def require_bot(self):
+    def require_bot(self):
         if not self.bot.enabled:
             raise RecoveryError('Telegram-бот ещё не настроен владельцем сайта.', 503)
         if not self.bot.username:
@@ -149,7 +149,7 @@ class Recovery:
         self.links = {k: v for k, v in self.links.items() if v['expires'] > now}
         self.codes = {k: v for k, v in self.codes.items() if v['expires'] > now}
 
-      def status(self, username):
+    def status(self, username):
         with self.auth.users.connect() as db:
             linked = db.execute('SELECT two_factor FROM telegram_accounts WHERE username=?', (username,)).fetchone()
         return {'enabled': self.bot.enabled and bool(self.bot.username), 'linked': bool(linked), 'two_factor': bool(linked and linked['two_factor'])}
@@ -171,7 +171,7 @@ class Recovery:
 
             print('Could not send Telegram sign-in notification.', flush=True)
 
-     def link(self, username, password):
+    def link(self, username, password):
         self.require_bot()
         with self.lock:
             self.cleanup()
