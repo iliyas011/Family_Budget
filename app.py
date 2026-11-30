@@ -466,8 +466,7 @@ class BudgetStore:
             if actor:
                 log_activity(db, actor['username'], 'goal_delete', row['id'])
 
-    # limit 
-    def get_limits(self):
+        def get_limits(self):
         with self.connect() as db:
             rows = db.execute('SELECT category, limit_minor FROM category_limits').fetchall()
             return {row['category']: row['limit_minor'] for row in rows}
@@ -547,6 +546,7 @@ class BudgetStore:
             if actor:
                 log_activity(db, actor['username'], 'category_limit_set', category)
         return {'category': category, 'limit_minor': minor}
+
 
 
 class UserStore:
