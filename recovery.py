@@ -86,7 +86,7 @@ class TelegramBot:
                     self.handle(update, recovery)
                     offset = update['update_id'] + 1
             except Exception:
-                # Never print exception objects: their URL can contain the bot token.
+
                 print('Telegram connection unavailable; retrying.', flush=True)
                 self.stop.wait(5)
 
@@ -126,11 +126,14 @@ class Recovery:
         username = username.strip()
         with self.auth.store.connect() as db:
             row = db.execute('SELECT * FROM account WHERE username = ? COLLATE NOCASE', (username,)).fetchone()
-        return row or self.auth.users.find_identity(username)
+        if row:
+            return row
+        member = self.auth.users.find_identity(username)
+        return member if member and member['account_state'] == 'active' else None
 
     def throttle(self, key, count, seconds):
         now = time.time()
-        # Remove idle entries so random usernames cannot grow memory indefinitely.
+
         self.limits = defaultdict(list, {k: [t for t in v if now-t < 900]
                                         for k, v in self.limits.items() if any(now-t < 900 for t in v)})
         stamps = [t for t in self.limits[key] if now-t < seconds]
@@ -163,7 +166,7 @@ class Recovery:
                               f'Time: {timestamp}\n'
                               'If this was not you, reset your password immediately.')
         except Exception:
-            # Delivery is best-effort. Exception details may contain the bot token.
+
             print('Could not send Telegram sign-in notification.', flush=True)
 
     def link(self, username, password):
@@ -233,7 +236,7 @@ class Recovery:
             code = str(secrets.randbelow(10000)).zfill(4)
             with self.auth.users.connect() as db:
                 chat = db.execute('SELECT chat_id FROM telegram_accounts WHERE username=?', (canonical,)).fetchone()
-            # Invalidate prior codes on resend, even when the send fails.
+
             self.codes = {k: v for k, v in self.codes.items()
                           if v['username'].casefold() != canonical.casefold()}
             if row and chat:
@@ -297,7 +300,7 @@ class Recovery:
                 self.replace_password(username, self.new_password(payload))
 
     def replace_password(self, username, password):
-        # Callers hold the recovery and authentication locks.
+
         salt = secrets.token_hex(16)
         hashed = self.auth.hash_password(password, salt)
         with self.auth.store.connect() as db:

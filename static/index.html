@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Shared family budget: income, expenses and balance.">
 <title>Family Budget</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script src="/preferences.js"></script><script src="/demo.js" defer></script><script src="/app.js" defer></script>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script src="/preferences.js"></script><script src="/demo.js" defer></script><script src="/app.js" defer></script><script src="/family-play.js" defer></script><script src="/dashboard-nav.js" defer></script>
 </head><body>
 <svg width="0" height="0" hidden aria-hidden="true"><defs>
 <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h12v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-3"/><path d="M21 9H5a2 2 0 0 1-2-2"/><path d="M21 9v6h-4a3 3 0 0 1 0-6z"/></symbol>
@@ -30,10 +30,30 @@
 <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></symbol>
 <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4"/></symbol>
 </defs></svg>
-<header><div class="bar-in"><a class="brand" href="/"><span class="logo">₸</span>Family Budget</a><span class="badge"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Shared family budget</span><div class="account-controls"><span class="avatar" id="avatar" aria-hidden="true"></span><span id="account-name" translate="no"></span><span id="account-role" class="count"></span><button id="logout" type="button"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg>Sign out</button></div></div></header>
+<aside class="app-sidebar" aria-label="Main navigation">
+  <a class="side-brand" href="#overview"><span class="side-logo">₸</span><span><strong>Budgetly</strong><small>FAMILY FINANCE</small></span></a>
+  <div class="side-caption">WORKSPACE</div>
+  <nav class="side-nav">
+    <a class="side-link active" href="#overview" data-view="overview"><span>⌂</span>Overview</a>
+    <a class="side-link" href="#transactions" data-kind="income"><span>↗</span>Income</a>
+    <a class="side-link" href="#transactions" data-kind="expense"><span>↙</span>Expenses</a>
+    <a class="side-link" href="#transactions"><span>⇄</span>Transactions</a>
+    <a class="side-link" href="#goals" ><span>◎</span>Savings goals</a>
+  </nav>
+  <div class="side-caption">MANAGE</div>
+  <nav class="side-nav">
+    <a class="side-link" href="#analytics"><span>▥</span>Analytics</a>
+    <a class="side-link" href="#reports"><span>▤</span>Reports</a>
+    <a class="side-link" href="#limits"><span>◈</span>Spending limits</a>
+    <a class="side-link" href="#family-play"><span>♧</span>Family space</a>
+    <a class="side-link" href="#settings"><span>⚙</span>Settings</a>
+  </nav>
+  <div class="side-bottom"><span class="side-avatar">₸</span><span><strong>Family budget</strong><small>Shared workspace</small></span></div>
+</aside>
+<header><div class="bar-in"><a class="brand" href="/"><span class="logo">₸</span>Family Budget</a><span class="badge"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Shared family budget</span><div class="account-controls"><span class="avatar" id="avatar" aria-hidden="true"></span><span id="account-name" translate="no"></span><span id="account-role" class="count"></span><a id="admin-link" href="/admin/" hidden>Админ-панель</a><button id="logout" type="button"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg>Sign out</button></div></div></header>
 <main>
-  <section class="intro"><div><h1>Your family budget</h1><p class="muted">Income, expenses and balance, in one place for the whole household.</p></div><div class="local"><span class="dot"></span>Saved on this computer</div></section>
-  <section class="panel report-filters"><h2>Money report filters</h2>
+  <section class="intro" id="overview"><div><h1>Your family budget</h1><p class="muted">Income, expenses and balance, in one place for the whole household.</p></div><div class="local"><span class="dot"></span>Saved on this computer</div></section>
+  <section class="panel report-filters" id="reports"><h2>Money report filters</h2>
     <form id="report-filters" class="filter-grid">
       <label>Month<input name="month" type="month"></label>
       <label>From date<input name="from" type="date"></label>
@@ -71,12 +91,55 @@
     <article><div class="chip out"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg></div><div class="card-label">Expenses</div><strong id="expense">—</strong><small>Money spent</small></article>
   </section>
   <div id="load-error" class="error" role="alert" hidden></div>
+  <section class="panel family-play" id="family-play" aria-labelledby="family-play-heading" hidden>
+    <div class="section-head"><h2 id="family-play-heading">Семейные челленджи</h2><a href="#family-leaderboard">Рейтинг</a></div>
+    <div class="family-play-grid">
+      <article class="family-card">
+        <h3>Финансовый ранг</h3>
+        <p id="family-xp" class="family-score"></p>
+        <label for="family-level-progress">Прогресс до следующего уровня</label>
+        <progress id="family-level-progress" max="200" value="0"></progress>
+        <p class="hint">+10 XP за расход, записанный в день покупки · +100 XP за завершённый месяц в плюсе · +150 XP за цель или квест</p>
+      </article>
+      <article class="family-card" id="family-leaderboard">
+        <h3>Рейтинг сбережений</h3>
+        <p class="hint">Считаем долю личного лимита, которую удалось сохранить.</p>
+        <form id="family-limit-form" class="family-inline">
+          <label>Личный лимит на этот месяц, ₸ <input name="limit" inputmode="decimal" maxlength="13" required></label>
+          <button type="submit">Установить</button>
+        </form>
+        <p id="family-current-limit" hidden></p>
+        <label>Месяц <input id="family-month" type="month" required></label>
+        <div class="table-scroll"><table>
+          <thead><tr><th>Участник</th><th>Сэкономлено</th></tr></thead>
+          <tbody id="family-ranking"></tbody>
+        </table></div>
+        <p class="hint" id="family-no-ranking" hidden>На этот месяц ещё никто не установил лимит.</p>
+      </article>
+    </div>
+    <details id="family-create" hidden>
+      <summary>Создать челлендж или квест</summary>
+      <form id="family-create-form" class="family-create-grid">
+        <label>Название <input name="name" maxlength="60" placeholder="Например, неделя без фастфуда" required></label>
+        <label>Тип <select name="kind"><option value="avoid">Без трат</option><option value="reduce">Снижение трат</option><option value="quest">Совместные накопления</option></select></label>
+        <label>Период <select name="period"><option value="week">7 дней</option><option value="month">Календарный месяц</option></select></label>
+        <label>Дата старта <input name="start_date" type="date" required></label>
+        <label id="family-category-field">Категория <select name="category"></select></label>
+        <label id="family-keyword-field">Слово в заметке или описании (по желанию) <input name="keyword" maxlength="60" placeholder="Например, такси"></label>
+        <label id="family-percent-field" hidden>Снижение, % <input name="percent" type="number" min="1" max="100" step="1" value="20"></label>
+        <label id="family-target-field" hidden>Цель накоплений, ₸ <input name="target" inputmode="decimal" maxlength="13"></label>
+        <div><button type="submit">Создать</button></div>
+      </form>
+    </details>
+    <p id="family-message" role="status" aria-live="polite"></p>
+    <div id="family-challenges" class="family-play-grid"></div>
+  </section>
   <section class="panel achievements" aria-labelledby="achievements-heading">
     <div class="section-head"><h2 id="achievements-heading">Budget achievements</h2><span id="achievement-count" class="count"></span></div>
     <progress id="achievement-progress" aria-label="Achievements unlocked" max="3" value="0"></progress>
     <ul id="achievement-list"></ul>
   </section>
-  <section class="panel goals-panel" aria-labelledby="goals-heading">
+  <section class="panel goals-panel" id="goals" aria-labelledby="goals-heading">
     <div class="section-head"><h2 id="goals-heading">Savings goals</h2><span id="goals-count" class="count"></span></div>
     <p class="muted">Set a goal, for example a car or a trip to Dubai, and watch the progress grow.</p>
     <form id="goal-form" class="goal-form">
@@ -91,7 +154,7 @@
     <div id="goals-empty" class="empty" hidden><strong>No goals yet</strong>Add your first savings goal above.</div>
   </section>
   <div class="workspace">
-    <section class="panel entry"><h2 id="entry-heading">New transaction</h2><p class="muted">Add an income or an expense.</p>
+    <section class="panel entry" id="new-transaction"><h2 id="entry-heading">New transaction</h2><p class="muted">Add an income or an expense.</p>
       <form id="entry-form">
         <fieldset class="kind"><legend>Transaction type</legend><label><input type="radio" name="kind" value="expense" checked><svg class="i" aria-hidden="true"><use href="#i-down"/></svg>Expense</label><label><input type="radio" name="kind" value="income"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg>Income</label></fieldset>
         <label for="amount">Amount, ₸</label><input id="amount" name="amount" type="text" inputmode="decimal" placeholder="For example, 2500" maxlength="13" required aria-describedby="amount-hint"><small class="hint" id="amount-hint">No spaces: 2500 or 2500.50</small>
@@ -101,7 +164,7 @@
         <button id="save" type="submit" disabled><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Save transaction</button><button id="cancel-edit" type="button" class="secondary" hidden>Cancel edit</button><p id="form-message" role="status" aria-live="polite"></p><p id="entry-limit-warning" role="status"></p>
       </form>
     </section>
-    <section class="panel records"><div class="section-head"><h2>Transactions</h2><span id="count" class="count">—</span></div>
+    <section class="panel records" id="transactions"><div class="section-head"><h2>Transactions</h2><span id="count" class="count">—</span></div>
       <ul class="tx-list" id="records"></ul>
       <div id="empty" class="empty" hidden><strong>No matching transactions</strong>Add a transaction or change the filters.</div>
       <p class="table-note">The list, totals and charts use the same filters.</p>
@@ -128,9 +191,9 @@
     <h2>Family members</h2><p class="muted">New accounts start as Child. Only Parent can change other members' roles.</p>
     <div id="members-list"></div><p id="members-message" role="status" aria-live="polite"></p>
   </section>
-  <section class="panel analytics"><div><h2>Where your money goes</h2><p class="muted">Each category's share of expenses</p><div id="donut" class="donut"></div></div><div id="category-chart" aria-label="Expenses by category"></div></section>
+  <section class="panel analytics" id="analytics"><div><h2>Where your money goes</h2><p class="muted">Each category's share of expenses</p><div id="donut" class="donut"></div></div><div id="category-chart" aria-label="Expenses by category"></div></section>
   
-  <section class="panel limits-section">
+  <section class="panel limits-section" id="limits">
     <h2>Category Spending Limits</h2>
     <p class="muted">Monthly category limits apply to the whole family. Expenses that would exceed a limit are blocked.</p>
     <form id="limits-form" class="filter-grid" hidden>
@@ -157,7 +220,7 @@
     </dialog>
   </section>
 
-  <section class="panel settings"><div class="head"><div class="chip"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></div><div><h2>Telegram · Password recovery &amp; 2FA</h2><p id="telegram-status" role="status">Checking connection…</p></div></div>
+  <section class="panel settings" id="settings"><div class="head"><div class="chip"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></div><div><h2>Telegram · Password recovery &amp; 2FA</h2><p id="telegram-status" role="status">Checking connection…</p></div></div>
     <div><form id="telegram-form" hidden><div><label for="link-password">Current password</label><input id="link-password" name="password" type="password" autocomplete="current-password" maxlength="128" required></div><button id="link-telegram" type="submit">Link Telegram</button></form>
     <p><a id="telegram-link" hidden target="_blank" rel="noopener noreferrer">Open the bot and press Start</a></p>
     <button id="telegram-unlink" type="button" class="secondary" hidden aria-describedby="telegram-unlink-hint">Unlink Telegram</button>
@@ -204,6 +267,11 @@
     <p id="password-change-message" role="status"></p>
   </section>
   <footer><span>KZT · Shared family budget</span><span>Track, filter and review your budget</span></footer>
+  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-title">
+    <div class="section-head"><h2 id="history-title">Transaction history</h2><button id="history-close" type="button" class="history-close" aria-label="Close">×</button></div>
+    <ol id="history-list" class="history-list"></ol>
+    <p id="history-error" role="alert"></p>
+  </dialog>
   <section class="panel" id="kaspi-panel" hidden>
     <h2>Импорт выписки Kaspi Gold</h2>
     <p>Загрузи текстовую выписку PDF до 2 МБ. Проверь операции, выбери категории и подтверди импорт.</p>
