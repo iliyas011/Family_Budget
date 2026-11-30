@@ -198,6 +198,48 @@ $('trash-empty-btn').addEventListener('click', async () => {
   catch (error) { alert(window.BudgetUI.t(error.message || 'Request failed.')); }
 });
 
+// ---- Trash: deleted transactions can be restored or removed forever ----
+const postJson = (path, body) => request(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+function trashButton(label, className, handler) {
+  const button = element('button', label, className); button.type = 'button';
+  button.addEventListener('click', handler); return button;
+}
+async function trashAction(path, id) {
+  try { await postJson(path, {id}); await refresh(); }
+  catch (error) { alert(window.BudgetUI.t(error.message || 'Request failed.')); }
+}
+async function loadTrash() {
+  const rows = await request('/api/trash');
+  $('trash-count').textContent = window.BudgetUI.t('{n} records').replace('{n}', rows.length);
+  $('trash-empty').hidden = rows.length !== 0;
+  $('trash-empty-btn').hidden = readOnlyDemo || rows.length === 0;
+  $('trash-list').replaceChildren(...rows.map((row) => {
+    const li = document.createElement('li'); li.className = 'tx trash-item';
+    const text = document.createElement('div');
+    const details = [row.category_description, row.note].filter(Boolean).join(' · ') || 'No note';
+    text.append(element('span', categoryName(row.category), 'row-title'), Object.assign(element('small', details), {translate: false}),
+      Object.assign(element('small', row.owner), {translate: false}));
+    const side = document.createElement('div'); side.className = 'side';
+    side.append(element('span', `${row.kind === 'income' ? '+' : '−'}${money(row.amount_minor)}`, `amount ${row.kind}`),
+      element('span', row.date.split('-').reverse().join('.'), 'date-cell'));
+    li.append(catBadge(row.category), text, side);
+    if (canEdit(row)) {
+      const actions = element('div', '', 'transaction-actions');
+      const restore = trashButton('Restore', 'edit-button restore-button', () => trashAction('/api/trash/restore', row.id));
+      const purge = trashButton('Delete forever', 'edit-button purge-button', () => {
+        if (confirm(window.BudgetUI.t('Delete this transaction forever? This cannot be undone.'))) trashAction('/api/trash/purge', row.id);
+      });
+      actions.append(restore, purge); li.append(actions);
+    }
+    return li;
+  }));
+}
+$('trash-empty-btn').addEventListener('click', async () => {
+  if (!confirm(window.BudgetUI.t('Delete everything in the trash forever? This cannot be undone.'))) return;
+  try { await postJson('/api/trash/empty', {}); await refresh(); }
+  catch (error) { alert(window.BudgetUI.t(error.message || 'Request failed.')); }
+});
+
 // ---- Savings goals with visual progress ----
 function goalRing(percent) {
   const NS = 'http://www.w3.org/2000/svg', R = 30, C = 2 * Math.PI * R;
@@ -247,7 +289,7 @@ function goalCard(goal) {
     });
     form.addEventListener('submit', async (event) => {
       event.preventDefault(); add.disabled = true;
-      try { await postJson('/api/goals/contribute', {id: goal.id, amount: input.value}); await loadGoals(); }
+      try { await postJson('/api/goals/contribute', {id: goal.id, amount: input.value}); await loadGoals(); window.FamilyPlay?.load(); }
       catch (error) { alert(window.BudgetUI.t(error.message || 'Request failed.')); add.disabled = false; }
     });
     form.append(input, add, remove); card.append(form);
@@ -273,6 +315,7 @@ $('goal-form').addEventListener('submit', async (event) => {
   } catch (error) { message.textContent = window.BudgetUI.t(error.message || 'Request failed.'); message.className = 'error'; }
 });
 $('goal-form').hidden = readOnlyDemo;
+
 
 async function refresh() {
   const version = ++refreshVersion;
