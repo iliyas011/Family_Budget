@@ -198,48 +198,6 @@ $('trash-empty-btn').addEventListener('click', async () => {
   catch (error) { alert(window.BudgetUI.t(error.message || 'Request failed.')); }
 });
 
-// ---- Trash: deleted transactions can be restored or removed forever ----
-const postJson = (path, body) => request(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-function trashButton(label, className, handler) {
-  const button = element('button', label, className); button.type = 'button';
-  button.addEventListener('click', handler); return button;
-}
-async function trashAction(path, id) {
-  try { await postJson(path, {id}); await refresh(); }
-  catch (error) { alert(window.BudgetUI.t(error.message || 'Request failed.')); }
-}
-async function loadTrash() {
-  const rows = await request('/api/trash');
-  $('trash-count').textContent = window.BudgetUI.t('{n} records').replace('{n}', rows.length);
-  $('trash-empty').hidden = rows.length !== 0;
-  $('trash-empty-btn').hidden = readOnlyDemo || rows.length === 0;
-  $('trash-list').replaceChildren(...rows.map((row) => {
-    const li = document.createElement('li'); li.className = 'tx trash-item';
-    const text = document.createElement('div');
-    const details = [row.category_description, row.note].filter(Boolean).join(' · ') || 'No note';
-    text.append(element('span', categoryName(row.category), 'row-title'), Object.assign(element('small', details), {translate: false}),
-      Object.assign(element('small', row.owner), {translate: false}));
-    const side = document.createElement('div'); side.className = 'side';
-    side.append(element('span', `${row.kind === 'income' ? '+' : '−'}${money(row.amount_minor)}`, `amount ${row.kind}`),
-      element('span', row.date.split('-').reverse().join('.'), 'date-cell'));
-    li.append(catBadge(row.category), text, side);
-    if (canEdit(row)) {
-      const actions = element('div', '', 'transaction-actions');
-      const restore = trashButton('Restore', 'edit-button restore-button', () => trashAction('/api/trash/restore', row.id));
-      const purge = trashButton('Delete forever', 'edit-button purge-button', () => {
-        if (confirm(window.BudgetUI.t('Delete this transaction forever? This cannot be undone.'))) trashAction('/api/trash/purge', row.id);
-      });
-      actions.append(restore, purge); li.append(actions);
-    }
-    return li;
-  }));
-}
-$('trash-empty-btn').addEventListener('click', async () => {
-  if (!confirm(window.BudgetUI.t('Delete everything in the trash forever? This cannot be undone.'))) return;
-  try { await postJson('/api/trash/empty', {}); await refresh(); }
-  catch (error) { alert(window.BudgetUI.t(error.message || 'Request failed.')); }
-});
-
 // ---- Savings goals with visual progress ----
 function goalRing(percent) {
   const NS = 'http://www.w3.org/2000/svg', R = 30, C = 2 * Math.PI * R;
@@ -316,6 +274,45 @@ $('goal-form').addEventListener('submit', async (event) => {
 });
 $('goal-form').hidden = readOnlyDemo;
 
+const historyDialog = $('history-dialog');
+$('history-close').addEventListener('click', () => historyDialog.close());
+historyDialog.addEventListener('click', event => {
+  if (event.target === historyDialog) historyDialog.close();
+});
+async function showHistory(row) {
+  $('history-title').textContent = window.BudgetUI.t('Transaction history') + ' #' + row.id;
+  $('history-list').replaceChildren();
+  $('history-error').textContent = '';
+  historyDialog.showModal();
+  try {
+    const versions = await request('/api/transactions/history?' + new URLSearchParams({id: row.id}));
+    for (const entry of versions) {
+      const item = element('li', '', 'history-item');
+      const heading = element('strong', window.BudgetUI.t(entry.action === 'created' ? 'New' : 'Edited') + ' · v' + entry.version);
+      const author = element('span', entry.actor, 'history-actor'); author.translate = false;
+      const when = element('time', new Date(entry.changed_at).toLocaleString(window.BudgetUI.locale()));
+      const details = element('p', `${entry.date} · ${categoryName(entry.category)} · ${money(entry.amount_minor)} · ${entry.note || '—'}`);
+      item.append(heading, author, when, details);
+      $('history-list').append(item);
+    }
+  } catch (error) { $('history-error').textContent = error.message; }
+}
+function celebrateSave() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const burst = element('div', '', 'confetti-burst');
+  burst.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 28; i++) {
+    const piece = element('i', '', 'confetti-piece');
+    piece.style.setProperty('--angle', `${i * 360 / 28}deg`);
+    piece.style.setProperty('--distance', `${55 + (i % 4) * 15}px`);
+    piece.style.setProperty('--color', ['#4d8deb', '#34bd99', '#f6ba58', '#e979a6'][i % 4]);
+    burst.append(piece);
+  }
+  $('save').append(burst);
+  burst.addEventListener('animationend', event => {
+    if (event.target === burst) burst.remove();
+  });
+}
 
 async function refresh() {
   const version = ++refreshVersion;
@@ -323,6 +320,7 @@ async function refresh() {
   if (version !== refreshVersion) return;
   renderDetailedReport(data);
   renderAchievements(data.activity);
+  window.FamilyPlay?.load();
   $('income').textContent = money(data.summary.income_minor);
   $('expense').textContent = money(data.summary.expense_minor);
   $('balance').textContent = money(data.summary.balance_minor);
@@ -342,13 +340,23 @@ async function refresh() {
     author.append(element('span', 'Added by'), document.createTextNode(' '),
       Object.assign(element('strong', row.owner), {translate: false}));
     text.append(author);
+    if (row.updated_by) {
+      const editor = element('small', '', 'transaction-author');
+      editor.append(element('span', 'Edited by'), document.createTextNode(' '),
+        Object.assign(element('strong', row.updated_by), {translate: false}));
+      text.append(editor);
+    }
+    const state = element('span', row.version > 1 ? 'Edited' : 'New', 'version-badge');
+    text.append(state);
     li.append(catBadge(row.category), text, side);
+    const actions = element('div', '', 'transaction-actions');
+    const history = element('button', 'History', 'history-button'); history.type = 'button';
+    history.addEventListener('click', () => showHistory(row)); actions.append(history);
     if (canEdit(row)) {
-      const actions = element('div', '', 'transaction-actions');
       const edit = element('button', 'Edit', 'edit-button'); edit.type = 'button';
       edit.addEventListener('click', () => startEdit(row)); actions.append(edit, del);
-      li.append(actions);
     }
+    li.append(actions);
     return li;
   }));
   $('empty').hidden = data.transactions.length !== 0;
@@ -390,8 +398,9 @@ form.addEventListener('submit', async (event) => {
   const payload = Object.fromEntries(new FormData(form).entries());
   if (editingId !== null) payload.id = editingId;
   $('cancel-edit').disabled = true;
+  let saved;
   try {
-    await request(editingId === null ? '/api/transactions' : '/api/transactions/update', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+    saved = await request(editingId === null ? '/api/transactions' : '/api/transactions/update', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
   } catch (error) {
     message.textContent = error instanceof TypeError ? 'Connection lost. Refresh and check for the record before trying again.' : error.message;
     message.className = 'error'; $('save').disabled = false; $('cancel-edit').disabled = false; return;
@@ -399,7 +408,9 @@ form.addEventListener('submit', async (event) => {
   resetEntry();
   $('amount').value = ''; $('note').value = ''; $('category-description').value = '';
   updateOtherDescription();
-  message.textContent = 'Transaction saved'; message.className = 'success';
+  message.textContent = saved.duplicate ? 'Transaction already saved' : 'Transaction saved';
+  message.className = 'success';
+  if (!saved.duplicate) celebrateSave();
   const showSpendingWarning = async () => {
     if (payload.kind !== 'expense') return;
     const month = payload.date.slice(0, 7);
@@ -513,6 +524,7 @@ async function initialize() {
     $('account-role').textContent = session.role === 'parent' ? 'Parent' : readOnlyDemo ? 'Demo' : 'Child';
     $('report-scope').textContent = session.role === 'parent' || readOnlyDemo ? 'All family transactions' : 'Only your transactions';
     $('members-panel').hidden = session.role !== 'parent';
+    $('admin-link').hidden = session.role !== 'parent' || !['localhost', '127.0.0.1'].includes(location.hostname);
     if (session.role === 'parent') await loadMembers();
     $('account-name').textContent = session.username;
     $('avatar').textContent = (session.username || '?').trim().charAt(0).toUpperCase();
@@ -820,6 +832,9 @@ function renderDetailedReport(data) {
   renderTable('report-members', details.members, row => [literal(row.owner), money(row.income_minor), money(row.expense_minor), money(row.balance_minor), row.count]);
   renderTable('report-transactions', data.transactions, row => {
     const actions = element('div', '', 'transaction-actions');
+    actions.append(element('span', row.version > 1 ? 'Edited' : 'New', 'version-badge'));
+    const history = element('button', 'History', 'history-button'); history.type = 'button';
+    history.addEventListener('click', () => showHistory(row)); actions.append(history);
     if (canEdit(row)) {
       const edit = element('button', 'Edit', 'edit-button'); edit.type = 'button';
       edit.addEventListener('click', () => startEdit(row)); actions.append(edit);

@@ -299,6 +299,15 @@
     "This turns off Telegram sign-in alerts and password recovery.": {"en": "This turns off Telegram sign-in alerts and password recovery.", "ru": "После отвязки уведомления о входе и восстановление пароля через Telegram отключатся.", "kk": "Ажыратқаннан кейін Telegram арқылы кіру хабарламалары мен құпиясөзді қалпына келтіру өшеді."},
   });
   const titleSource = document.title;
+  Object.assign(dictionary, {
+    'Transaction history': {en:'Transaction history', ru:'История операции', kk:'Операция тарихы'},
+    'History': {en:'History', ru:'История', kk:'Тарих'},
+    'New': {en:'New', ru:'Новая', kk:'Жаңа'},
+    'Edited': {en:'Edited', ru:'Изменена', kk:'Өңделген'},
+    'Edited by': {en:'Edited by', ru:'Изменил(а)', kk:'Өзгерткен'},
+    'Transaction already saved': {en:'Transaction already saved', ru:'Такая операция уже сохранена', kk:'Бұл операция бұрын сақталған'},
+    'Close': {en:'Close', ru:'Закрыть', kk:'Жабу'},
+  });
   let language = 'en';
   let theme = 'light';
   try {
@@ -361,22 +370,32 @@
   document.addEventListener('DOMContentLoaded', () => {
     const toolbar = document.createElement('div'); toolbar.className = 'preferences';
     const languageLabel = document.createElement('label');
-    languageLabel.append(document.createTextNode('Language'));
+    languageLabel.className = 'preference-control';
+    const languageIcon = document.createElement('span'); languageIcon.className = 'preference-icon';
+    languageIcon.setAttribute('aria-hidden', 'true'); languageIcon.textContent = '🌐';
+    languageLabel.append(languageIcon);
     const select = document.createElement('select'); select.id = 'language-select';
     select.setAttribute('aria-label', 'Language');
     for (const [value,label] of [['en','English'],['ru','Русский'],['kk','Қазақша']]) select.add(new Option(label,value));
     select.value = language; languageLabel.append(select);
-    const themeLabel = document.createElement('label'); themeLabel.append(document.createTextNode('Theme'));
-    const themes = document.createElement('select'); themes.id = 'theme-select'; themes.setAttribute('aria-label','Theme');
-    themes.add(new Option('Light','light')); themes.add(new Option('Dark','dark')); themes.value = theme;
-    themeLabel.append(themes); toolbar.append(languageLabel,themeLabel);
+    const themeButton = document.createElement('button'); themeButton.id = 'theme-toggle';
+    themeButton.type = 'button'; themeButton.className = 'preference-control theme-button';
+    const syncTheme = () => {
+      themeButton.textContent = theme === 'light' ? '☾' : '☀';
+      themeButton.setAttribute('aria-label', theme === 'light' ? 'Dark theme' : 'Light theme');
+      themeButton.title = themeButton.getAttribute('aria-label');
+      themeButton.setAttribute('aria-pressed', String(theme === 'dark'));
+    };
+    syncTheme(); toolbar.append(languageLabel,themeButton);
     document.querySelector('header').after(toolbar);
     select.addEventListener('change', () => {
       language = select.value; try { localStorage.setItem('budget-language',language); } catch (_) {}
       apply(); window.dispatchEvent(new Event('budget-language'));
     });
-    themes.addEventListener('change', () => {
-      theme = themes.value; try { localStorage.setItem('budget-theme',theme); } catch (_) {} apply();
+    themeButton.addEventListener('click', () => {
+      theme = theme === 'light' ? 'dark' : 'light';
+      try { localStorage.setItem('budget-theme',theme); } catch (_) {}
+      syncTheme(); apply();
     });
     const observer = new MutationObserver(records => {
       for (const record of records) {
