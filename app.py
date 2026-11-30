@@ -95,6 +95,20 @@ class BudgetStore:
             if 'deleted_at' not in columns:
                 db.execute('ALTER TABLE transactions ADD COLUMN deleted_at TEXT')
                 db.execute('ALTER TABLE transactions ADD COLUMN deleted_by TEXT')
+            if 'version' not in columns:
+                db.execute('ALTER TABLE transactions ADD COLUMN version INTEGER NOT NULL DEFAULT 1')
+            if 'updated_at' not in columns:
+                db.execute('ALTER TABLE transactions ADD COLUMN updated_at TEXT')
+            if 'updated_by' not in columns:
+                db.execute('ALTER TABLE transactions ADD COLUMN updated_by TEXT')
+            db.execute('''
+                INSERT OR IGNORE INTO transaction_versions
+                    (transaction_id, version, action, actor, changed_at, kind, category,
+                     amount_minor, date, note, category_description)
+                SELECT t.id, 1, 'created', t.owner, t.created_at, t.kind, t.category,
+                       t.amount_minor, t.date, t.note, COALESCE(c.description, '')
+                FROM transactions t LEFT JOIN category c ON c.transaction_id = t.id
+            ''')
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10, factory=ClosingConnection)
