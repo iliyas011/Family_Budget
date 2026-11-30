@@ -1,0 +1,128 @@
+@startuml
+title ER Diagram — Family Budget Tracker
+hide circle
+skinparam linetype ortho
+package "users.sqlite3" #F8EEF4 {
+  entity users {
+    * id : INTEGER <<PK>>
+    --
+    * username : TEXT <<UQ>>
+    * salt : TEXT
+    * password_hash : TEXT
+    * role : TEXT (parent | child)
+    * account_state : TEXT (active | blocked | removed)
+    phone : TEXT <<UQ>>
+    * created_at : TEXT
+  }
+  entity telegram_accounts {
+    * username : TEXT <<PK>>
+    --
+    * chat_id : TEXT <<UQ>>
+    * two_factor : INTEGER (0/1)
+  }
+}
+package "budget.sqlite3" #EEF4FF {
+  entity account {
+    * id : INTEGER <<PK>> (= 1)
+    --
+    * username : TEXT
+    * salt : TEXT
+    * password_hash : TEXT
+  }
+  entity transactions {
+    * id : INTEGER <<PK>>
+    --
+    * kind : TEXT (income | expense)
+    * category : TEXT
+    * amount_minor : INTEGER
+    * date : TEXT
+    * note : TEXT (≤120)
+    * owner : TEXT
+    * created_at : TEXT
+    deleted_at : TEXT
+    deleted_by : TEXT
+  }
+  entity category {
+    * id : INTEGER <<PK>>
+    --
+    * transaction_id : INTEGER <<FK>> <<UQ>>
+    * description : TEXT (≤120)
+  }
+  entity category_limits {
+    * category : TEXT <<PK>>
+    --
+    * limit_minor : INTEGER
+  }
+  entity goals {
+    * id : INTEGER <<PK>>
+    --
+    * name : TEXT (≤60)
+    * icon : TEXT
+    * target_minor : INTEGER
+    * saved_minor : INTEGER
+    deadline : TEXT
+    * owner : TEXT
+    * created_at : TEXT
+  }
+  entity activity {
+    * id : INTEGER <<PK>>
+    --
+    * actor : TEXT
+    * action : TEXT
+    subject : TEXT
+    * created_at : TEXT
+  }
+  entity personal_limits {
+    * owner : TEXT <<PK>>
+    * month : TEXT <<PK>>
+    --
+    * limit_minor : INTEGER
+  }
+  entity challenges {
+    * id : INTEGER <<PK>>
+    --
+    * name : TEXT
+    * kind : TEXT (avoid | reduce | quest)
+    * start_date : TEXT
+    * end_date : TEXT
+    baseline_start : TEXT
+    category : TEXT
+    keyword : TEXT
+    * target : INTEGER
+  }
+  entity challenge_members {
+    * challenge_id : INTEGER <<PK>> <<FK>>
+    * owner : TEXT <<PK>>
+    --
+    * saved_minor : INTEGER
+  }
+  entity xp_awards {
+    * owner : TEXT <<PK>>
+    * reason : TEXT <<PK>>
+    * source_id : INTEGER <<PK>>
+    --
+    * xp : INTEGER
+  }
+}
+' Real FOREIGN KEYs (solid line)
+transactions ||--o| category : "description for \"Other expense\""
+challenges ||--|{ challenge_members : "consists of"
+' Logical links via username / category (dashed, no FK in schema)
+users ||..o{ transactions : "creates (owner)"
+users ||..o| telegram_accounts : "Telegram link / 2FA"
+users ||..o{ goals : "saves for (owner)"
+users ||..o{ activity : "audit log (actor)"
+users ||..o{ xp_awards : "earns XP"
+users ||..o{ personal_limits : "monthly limit"
+users ||..o{ challenge_members : "participates"
+category_limits |o..o{ transactions : "limit by category"
+note right of account
+  Built-in account "family"
+  (Parent role), analogous to users.
+end note
+note bottom of xp_awards
+  source_id references transactions /
+  goals / challenges depending
+  on reason (polymorphic link).
+end note
+@enduml

@@ -1,0 +1,72 @@
+@startuml
+title Use Case Diagram — Family Budget Tracker
+left to right direction
+skinparam packageStyle rectangle
+skinparam usecase {
+  BackgroundColor #EEF4FF
+  BorderColor #2B4C7E
+}
+
+actor "Guest" as Guest
+actor "Child" as Child
+actor "Parent" as Parent
+actor "Administrator\n(Django Admin)" as Admin
+actor "Telegram Bot" as Bot <<system>>
+
+Parent -|> Child
+
+rectangle "System «Family Budget Tracker»" {
+  usecase "Register" as UC1
+  usecase "Log in" as UC2
+  usecase "Reset password" as UC3
+  usecase "Confirm login\nwith 2FA code" as UC4 #FFF6E5
+  usecase "Receive one-time\ncode in Telegram" as UC5 #FFF6E5
+
+  usecase "Add income / expense" as UC6
+  usecase "Edit own transaction" as UC7
+  usecase "Move to trash / restore" as UC8
+  usecase "View reports\nand compare periods" as UC9
+  usecase "Savings goals\n(create, top up)" as UC10
+  usecase "Set personal limit" as UC11
+  usecase "Contribute to challenge" as UC12
+  usecase "Leaderboard, XP and achievements" as UC13
+  usecase "Change password,\nlink Telegram, 2FA" as UC14
+
+  usecase "Create family challenge" as UC15 #E9F7EC
+  usecase "Category limits" as UC16 #E9F7EC
+  usecase "Manage member roles" as UC17 #E9F7EC
+
+  usecase "Statistics dashboard\nand activity log" as UC18 #F6ECF8
+  usecase "Change member role / status\n(block)" as UC19 #F6ECF8
+  usecase "Edit any transactions\nand trash" as UC20 #F6ECF8
+}
+
+Guest --> UC1
+Guest --> UC2
+Guest --> UC3
+
+Child --> UC6
+Child --> UC7
+Child --> UC8
+Child --> UC9
+Child --> UC10
+Child --> UC11
+Child --> UC12
+Child --> UC13
+Child --> UC14
+
+Parent --> UC15
+Parent --> UC16
+Parent --> UC17
+
+UC18 <-- Admin
+UC19 <-- Admin
+UC20 <-- Admin
+
+UC5 <-- Bot
+UC14 <-- Bot
+
+UC4 .> UC2 : <<extend>>
+UC4 .> UC5 : <<include>>
+UC3 .> UC5 : <<include>>
+@enduml
