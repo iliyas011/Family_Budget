@@ -96,3 +96,18 @@ CREATE TABLE IF NOT EXISTS kaspi_imports (
     row_number INTEGER NOT NULL,
     PRIMARY KEY (owner, statement_hash, row_number)
 );
+
+CREATE TABLE IF NOT EXISTS transaction_versions (
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('created', 'edited')),
+    actor TEXT NOT NULL,
+    changed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    kind TEXT NOT NULL,
+    category TEXT NOT NULL,
+    amount_minor INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    note TEXT NOT NULL,
+    category_description TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (transaction_id, version)
+);
