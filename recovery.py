@@ -146,10 +146,11 @@ class Recovery:
         self.links = {k: v for k, v in self.links.items() if v['expires'] > now}
         self.codes = {k: v for k, v in self.codes.items() if v['expires'] > now}
 
-    def status(self, username):
+      def status(self, username):
         with self.auth.users.connect() as db:
             linked = db.execute('SELECT two_factor FROM telegram_accounts WHERE username=?', (username,)).fetchone()
         return {'enabled': self.bot.enabled and bool(self.bot.username), 'linked': bool(linked), 'two_factor': bool(linked and linked['two_factor'])}
+
 
     def notify_login(self, username):
         if not self.bot.enabled:
