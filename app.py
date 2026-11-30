@@ -358,6 +358,12 @@ class BudgetStore:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row = self._trashed_row(db, transaction_id, actor)
+            category = db.execute('SELECT description FROM category WHERE transaction_id=?',
+                                  (transaction_id,)).fetchone()
+            values = tuple(row[key] for key in ('kind', 'category', 'amount_minor', 'date', 'note'))
+            description = category['description'] if category else ''
+            if self.duplicate_row(db, row['owner'], values, description, transaction_id):
+                raise ValidationError('This transaction already exists.')
             self.check_expense_limit(db, row['kind'], row['category'], row['amount_minor'], row['date'])
             db.execute('UPDATE transactions SET deleted_at=NULL, deleted_by=NULL WHERE id=?', (transaction_id,))
             if actor:
