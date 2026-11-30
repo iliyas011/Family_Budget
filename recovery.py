@@ -114,11 +114,12 @@ class Recovery:
     def digest(self, value):
         return hmac.new(self.key, value.encode(), hashlib.sha256).hexdigest()
 
-    def require_bot(self):
+      def require_bot(self):
         if not self.bot.enabled:
             raise RecoveryError('Telegram-бот ещё не настроен владельцем сайта.', 503)
         if not self.bot.username:
             raise RecoveryError('Бот ещё подключается. Повторите через несколько секунд.', 503)
+
 
     def account(self, username):
         if not isinstance(username, str) or not 1 <= len(username.strip()) <= 80:
