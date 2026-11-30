@@ -1,0 +1,28 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Панель управления</a> › Операции и корзина</div>{% endblock %}
+{% block content %}
+<p>{% if trashed %}<a href="{% url 'admin:budget_transactions' %}">Активные операции</a> · <strong>Корзина</strong>
+   {% else %}<strong>Активные операции</strong> · <a href="?trash=1">Корзина</a>{% endif %}</p>
+<div class="module">
+  <table>
+    <thead><tr><th>Дата</th><th>Автор</th><th>Тип</th><th>Категория</th><th>Сумма, ₸</th><th>Действия</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr><td>{{ row.date }}</td><td>{{ row.owner }}</td>
+        <td>{% if row.kind == 'income' %}Доход{% else %}Расход{% endif %}</td><td>{{ row.category }}</td><td>{{ row.amount }}</td>
+        <td>{% if trashed %}
+            <a href="{% url 'admin:budget_transaction_trash' row.id %}?restore=1">Восстановить</a>
+          {% else %}
+            <a href="{% url 'admin:budget_transaction_change' row.id %}">Изменить</a> ·
+            <a href="{% url 'admin:budget_transaction_trash' row.id %}">Удалить</a>
+          {% endif %}</td></tr>
+      {% empty %}<tr><td colspan="6">Операций пока нет.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="paginator">
+    {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}{% if trashed %}&amp;trash=1{% endif %}">Назад</a>{% endif %}
+    {{ page.number }} / {{ page.paginator.num_pages }}
+    {% if page.has_next %}<a href="?page={{ page.next_page_number }}{% if trashed %}&amp;trash=1{% endif %}">Дальше</a>{% endif %}
+  </p>
+</div>
+{% endblock %}

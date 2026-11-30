@@ -1,0 +1,51 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}{% endblock %}
+{% block content %}
+<div id="content-main">
+  <p><a class="button" href="{% url 'admin:budget_transactions' %}">Операции и корзина</a>
+    <a class="button" href="{% url 'admin:budget_members' %}">Участники семьи</a></p>
+  <div class="module">
+    <table>
+      <caption>Статистика</caption>
+      <thead><tr><th>Участники</th><th>Успешные входы</th><th>Операции дохода</th><th>Операции расхода</th></tr></thead>
+      <tbody><tr><td>{{ members|length }}</td><td>{{ totals.login|default:0 }}</td><td>{{ counts.income|default:0 }}</td><td>{{ counts.expense|default:0 }}</td></tr></tbody>
+    </table>
+  </div>
+  <div class="module">
+    <table>
+      <caption>Кто входил</caption>
+      <thead><tr><th>Участник</th><th>Роль</th><th>Входы</th><th>Последний вход (Алматы)</th></tr></thead>
+      <tbody>{% for member in members %}<tr>
+        <th scope="row">{{ member.name }}</th><td>{{ member.role }}</td><td>{{ member.count }}</td>
+        <td>{{ member.last_login|date:"d.m.Y H:i:s"|default:"—" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="module">
+    <h2>Кто что сделал</h2>
+    <form method="get">
+      <label>Участник <select name="actor">
+        <option value="">Все</option>
+        {% for name in audit_actors %}<option value="{{ name }}"{% if name == selected_actor %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select></label>
+      <label>Действие <select name="action">
+        <option value="">Все</option>
+        {% for value, label in actions.items %}<option value="{{ value }}"{% if value == selected_action %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></label>
+      <button type="submit">Показать</button>
+    </form>
+    <table>
+      <thead><tr><th>Время (Алматы)</th><th>Участник</th><th>Действие</th><th>Объект</th></tr></thead>
+      <tbody>{% for event in events %}<tr>
+        <td>{{ event.timestamp|date:"d.m.Y H:i:s" }}</td><td>{{ event.actor }}</td>
+        <td>{{ event.label }}</td><td>{{ event.subject|default:"—" }}</td>
+      </tr>{% empty %}<tr><td colspan="4">Записей пока нет.</td></tr>{% endfor %}</tbody>
+    </table>
+    <p class="paginator">
+      {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}&amp;actor={{ selected_actor|urlencode }}&amp;action={{ selected_action|urlencode }}">Назад</a>{% endif %}
+      {{ page.number }} / {{ page.paginator.num_pages }}
+      {% if page.has_next %}<a href="?page={{ page.next_page_number }}&amp;actor={{ selected_actor|urlencode }}&amp;action={{ selected_action|urlencode }}">Дальше</a>{% endif %}
+    </p>
+  </div>
+</div>
+{% endblock %}
