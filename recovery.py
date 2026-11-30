@@ -168,7 +168,7 @@ class Recovery:
             # Delivery is best-effort. Exception details may contain the bot token.
             print('Could not send Telegram sign-in notification.', flush=True)
 
-    def link(self, username, password):
+     def link(self, username, password):
         self.require_bot()
         with self.lock:
             self.cleanup()
