@@ -364,8 +364,16 @@ class BudgetStore:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row = self._trashed_row(db, transaction_id, actor)
+            category = db.execute('SELECT description FROM category WHERE transaction_id=?',
+                                  (transaction_id,)).fetchone()
+            values = tuple(row[key] for key in ('kind', 'category', 'amount_minor', 'date', 'note'))
+            description = category['description'] if category else ''
+            if self.duplicate_row(db, row['owner'], values, description, transaction_id):
+                raise ValidationError('This transaction already exists.')
             self.check_expense_limit(db, row['kind'], row['category'], row['amount_minor'], row['date'])
             db.execute('UPDATE transactions SET deleted_at=NULL, deleted_by=NULL WHERE id=?', (transaction_id,))
+            if actor:
+                log_activity(db, actor['username'], 'transaction_restore', transaction_id)
 
     def purge(self, transaction_id, actor=None):
         """Delete a transaction from the trash forever."""
@@ -373,13 +381,19 @@ class BudgetStore:
             db.execute('BEGIN IMMEDIATE')
             self._trashed_row(db, transaction_id, actor)
             db.execute('DELETE FROM transactions WHERE id=?', (transaction_id,))
+            if actor:
+                log_activity(db, actor['username'], 'transaction_purge', transaction_id)
 
     def empty_trash(self, actor=None):
-        ids = [row['id'] for row in self.trash(actor)]
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            db.executemany('DELETE FROM transactions WHERE id=? AND deleted_at IS NOT NULL', [(i,) for i in ids])
-        return len(ids)
+            ids = [row['id'] for row in db.execute('SELECT * FROM transactions WHERE deleted_at IS NOT NULL')
+                   if self.can_edit(row, actor)]
+            db.executemany('DELETE FROM transactions WHERE id=?', [(i,) for i in ids])
+            if actor and ids:
+                log_activity(db, actor['username'], 'trash_empty', len(ids))
+            return len(ids)
+
 
     # goals
     @staticmethod
