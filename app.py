@@ -15,6 +15,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
+from kaspi_import import KaspiValidationError
 from password_policy import PASSWORD_REQUIREMENTS, valid_password
 from recovery import Recovery, TelegramBot, RecoveryError, load_env
 
@@ -133,6 +134,34 @@ class BudgetStore:
             row = dict(db.execute('SELECT * FROM transactions WHERE id = ?', (transaction_id,)).fetchone())
             row['category_description'] = description
             return row
+
+    def import_kaspi(self, digest, rows, selection, actor):
+        if not isinstance(selection, dict) or not selection:
+            raise ValidationError('Select at least one transaction.')
+        selected = []
+        for key, category in selection.items():
+            if not re.fullmatch(r'[0-9]{1,3}', key) or int(key) >= len(rows) or str(int(key)) != key:
+                raise ValidationError('Invalid selection.')
+            row = dict(rows[int(key)], category=category)
+            if category == 'Басқа шығыс':
+                row['category_description'] = row['note']
+            selected.append((int(key), self.entry_values(row)))
+        owner = actor['username']
+        added = duplicates = 0
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for index, (values, description) in selected:
+                result = db.execute(
+                    'INSERT OR IGNORE INTO kaspi_imports VALUES (?, ?, ?)', (owner, digest, index))
+                if not result.rowcount:
+                    duplicates += 1
+                    continue
+                self.check_expense_limit(db, *values[:4])
+                cur = db.execute('INSERT INTO transactions (kind, category, amount_minor, date, note, owner) VALUES (?, ?, ?, ?, ?, ?)', (*values, owner))
+                if description:
+                    db.execute('INSERT INTO category (transaction_id, description) VALUES (?, ?)', (cur.lastrowid, description))
+                added += 1
+        return {'added': added, 'duplicates': duplicates}
 
     def snapshot(self, filters=None, actor=None):
         with self.connect() as db:
@@ -851,7 +880,7 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
             public_routes = ('/api/login/verify', '/api/login', '/api/register', '/api/password/request', '/api/password/reset')
             
             # limit
-            if path not in public_routes + ('/api/logout', '/api/password/change', '/api/2fa/request', '/api/2fa/confirm', '/api/telegram/link', '/api/telegram/unlink', '/api/transactions', '/api/transactions/delete', '/api/transactions/update', '/api/members/role', '/api/limits', '/api/limits/delete', '/api/trash/restore', '/api/trash/purge', '/api/trash/empty', '/api/goals', '/api/goals/contribute', '/api/goals/delete'):
+            if path not in public_routes + ('/api/logout', '/api/password/change', '/api/2fa/request', '/api/2fa/confirm', '/api/telegram/link', '/api/telegram/unlink', '/api/transactions', '/api/transactions/delete', '/api/transactions/update', '/api/kaspi/preview', '/api/kaspi/import', '/api/members/role', '/api/limits', '/api/limits/delete', '/api/trash/restore', '/api/trash/purge', '/api/trash/empty', '/api/goals', '/api/goals/contribute', '/api/goals/delete'):
                 return self.send(404, {'error': 'Route not found.'})
 
             if path not in public_routes and not auth.authenticated(self.token()):
@@ -862,12 +891,18 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 length = int(self.headers.get('Content-Length', '0'))
             except ValueError:
                 return self.send(400, {'error': 'Invalid request size.'})
-            if not 0 < length <= 8192:
+            if not 0 < length <= (2_720_000 if path in ('/api/kaspi/preview', '/api/kaspi/import') else 8192):
                 return self.send(413, {'error': 'Request is empty or too large.'})
             try:
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValidationError('The request must be a JSON object.')
+                if path in ('/api/kaspi/preview', '/api/kaspi/import'):
+                    from kaspi_import import read_statement
+                    digest, rows, skipped = read_statement(payload.get('pdf'))
+                    if path.endswith('/preview'):
+                        return self.send(200, {'rows': rows, 'skipped': skipped})
+                    return self.send(200, store.import_kaspi(digest, rows, payload.get('selection'), self.actor()))
                 if path == '/api/2fa/request':
                     return self.send(200, recovery.request_setting(auth.username(self.token()), payload))
                 if path == '/api/2fa/confirm':
@@ -962,7 +997,7 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 return self.send(404, {'error': str(error)})
             except UsernameTaken as error:
                 return self.send(409, {'error': str(error)})
-            except ValidationError as error:
+            except (ValidationError, KaspiValidationError) as error:
                 return self.send(400, {'error': str(error)})
             except sqlite3.Error:
                 return self.send(503, {'error': 'Database operation failed. Please try again.'})

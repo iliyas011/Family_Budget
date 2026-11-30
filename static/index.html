@@ -204,5 +204,17 @@
     <p id="password-change-message" role="status"></p>
   </section>
   <footer><span>KZT · Shared family budget</span><span>Track, filter and review your budget</span></footer>
+  <section class="panel" id="kaspi-panel" hidden>
+    <h2>Импорт выписки Kaspi Gold</h2>
+    <p>Загрузи текстовую выписку PDF до 2 МБ. Проверь операции, выбери категории и подтверди импорт.</p>
+    <label for="kaspi-file">Выписка PDF</label>
+    <input id="kaspi-file" type="file" accept=".pdf,application/pdf">
+    <button id="kaspi-preview" type="button">Предпросмотр</button>
+    <p id="kaspi-status" role="status"></p>
+    <div class="table-scroll" id="kaspi-table" hidden>
+      <table><thead><tr><th>Выбрать</th><th>Дата</th><th>Сумма</th><th>Описание</th><th>Категория</th></tr></thead><tbody id="kaspi-rows"></tbody></table>
+    </div>
+    <button id="kaspi-confirm" type="button" hidden>Сохранить выбранные</button>
+  </section>
 </main>
 </body></html>

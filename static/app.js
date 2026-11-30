@@ -828,3 +828,81 @@ async function loadMembers() {
     row.append(name, select); return row;
   }));
 }
+
+if (!readOnlyDemo) {
+  const byId = id => document.getElementById(id);
+  const file = byId('kaspi-file');
+  const preview = byId('kaspi-preview');
+  const confirm = byId('kaspi-confirm');
+  const status = byId('kaspi-status');
+  const tbody = byId('kaspi-rows');
+  let pdf = null;
+  const post = (action, payload) => request('/api/kaspi/' + action, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+  });
+  function clearPreview() {
+    pdf = null;
+    tbody.replaceChildren();
+    confirm.hidden = true;
+    byId('kaspi-table').hidden = true;
+  }
+  function busy(value) {
+    file.disabled = preview.disabled = confirm.disabled = value;
+  }
+  function showRow(row, index) {
+    const tr = tbody.insertRow();
+    const check = document.createElement('input');
+    check.type = 'checkbox'; check.checked = true;
+    check.setAttribute('aria-label', 'Выбрать операцию ' + (index + 1));
+    tr.insertCell().append(check);
+    for (const value of [row.date, (row.kind === 'income' ? '+' : '−') + row.amount + ' ₸', row.note]) {
+      tr.insertCell().textContent = value;
+    }
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', 'Категория операции ' + (index + 1));
+    for (const category of categories[row.kind]) select.add(new Option(categoryName(category), category));
+    select.value = row.kind === 'income' ? 'Басқа кіріс' : 'Басқа шығыс';
+    tr.insertCell().append(select);
+  }
+  byId('kaspi-panel').hidden = false;
+  file.addEventListener('change', () => { clearPreview(); status.textContent = ''; });
+  preview.addEventListener('click', async () => {
+    clearPreview();
+    if (!file.files[0] || file.files[0].size > 2000000) {
+      status.textContent = 'Выбери PDF до 2 МБ.'; return;
+    }
+    busy(true);
+    status.textContent = 'Читаю выписку…';
+    try {
+      const selectedFile = file.files[0];
+      const encoded = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(selectedFile);
+      });
+      if (!categories) throw new Error('Категории ещё загружаются. Попробуй снова.');
+      const data = await post('preview', {pdf: encoded});
+      data.rows.forEach(showRow);
+      pdf = encoded;
+      byId('kaspi-table').hidden = confirm.hidden = false;
+      status.textContent = 'Распознано: ' + data.rows.length + '. Нераспознанных строк с датой: ' + data.skipped + '. Сверь операции с выпиской.';
+    } catch (error) { clearPreview(); status.textContent = error.message || 'Не удалось прочитать файл.'; }
+    finally { busy(false); }
+  });
+  confirm.addEventListener('click', async () => {
+    if (!pdf) return;
+    const selection = Object.fromEntries(Array.from(tbody.rows).flatMap((tr, index) =>
+      tr.querySelector('input').checked ? [[index, tr.querySelector('select').value]] : []));
+    if (!Object.keys(selection).length) { status.textContent = 'Выбери хотя бы одну операцию.'; return; }
+    busy(true);
+    try {
+      const data = await post('import', {pdf, selection});
+      status.textContent = 'Сохранено: ' + data.added + '. Уже импортировано: ' + data.duplicates + '.';
+      clearPreview();
+      file.value = '';
+      try { await refresh(); } catch (_) { status.textContent += ' Обнови страницу, чтобы увидеть операции.'; }
+    } catch (error) { status.textContent = error.message; }
+    finally { busy(false); }
+  });
+}
