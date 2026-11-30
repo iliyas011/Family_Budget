@@ -1057,7 +1057,6 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                         recovery.verify_current_password(username, payload.get('password'))
                         store.delete_limit(payload.get('category'), actor)
                     return self.send(200, {'ok': True})
-
                 # trash and goals
                 if path in ('/api/trash/restore', '/api/trash/purge'):
                     tx_id = payload.get('id')
