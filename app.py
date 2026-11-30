@@ -12,23 +12,17 @@ import re
 import sqlite3
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
-from kaspi_import import KaspiValidationError
+from budget_validation import CATEGORIES, ValidationError
+from budget_admin.mount import BudgetRequestHandler, build_admin, serve_admin
+from family_play import FamilyPlay, award, local_today, log_activity
 from password_policy import PASSWORD_REQUIREMENTS, valid_password
 from recovery import Recovery, TelegramBot, RecoveryError, load_env
 
 ROOT = Path(__file__).resolve().parent
-CATEGORIES = {
-    'income': ['Жалақы', 'Қосымша табыс', 'Басқа кіріс'],
-    'expense': ['Азық-түлік', 'Көлік', 'Коммуналдық', 'Демалыс', 'Басқа шығыс'],
-}
 GOAL_ICONS = ['target', 'car', 'plane', 'home', 'laptop', 'gift']
-
-
-class ValidationError(ValueError):
-    pass
 
 
 class UsernameTaken(ValueError):
@@ -133,35 +127,11 @@ class BudgetStore:
                 db.execute('INSERT INTO category (transaction_id, description) VALUES (?, ?)', (transaction_id, description))
             row = dict(db.execute('SELECT * FROM transactions WHERE id = ?', (transaction_id,)).fetchone())
             row['category_description'] = description
+            if actor:
+                log_activity(db, owner, 'transaction_create', transaction_id)
+                if values[0] == 'expense' and values[3] == local_today().isoformat():
+                    award(db, owner, 'expense', transaction_id, 10)
             return row
-
-    def import_kaspi(self, digest, rows, selection, actor):
-        if not isinstance(selection, dict) or not selection:
-            raise ValidationError('Select at least one transaction.')
-        selected = []
-        for key, category in selection.items():
-            if not re.fullmatch(r'[0-9]{1,3}', key) or int(key) >= len(rows) or str(int(key)) != key:
-                raise ValidationError('Invalid selection.')
-            row = dict(rows[int(key)], category=category)
-            if category == 'Басқа шығыс':
-                row['category_description'] = row['note']
-            selected.append((int(key), self.entry_values(row)))
-        owner = actor['username']
-        added = duplicates = 0
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            for index, (values, description) in selected:
-                result = db.execute(
-                    'INSERT OR IGNORE INTO kaspi_imports VALUES (?, ?, ?)', (owner, digest, index))
-                if not result.rowcount:
-                    duplicates += 1
-                    continue
-                self.check_expense_limit(db, *values[:4])
-                cur = db.execute('INSERT INTO transactions (kind, category, amount_minor, date, note, owner) VALUES (?, ?, ?, ?, ?, ?)', (*values, owner))
-                if description:
-                    db.execute('INSERT INTO category (transaction_id, description) VALUES (?, ?)', (cur.lastrowid, description))
-                added += 1
-        return {'added': added, 'duplicates': duplicates}
 
     def snapshot(self, filters=None, actor=None):
         with self.connect() as db:
@@ -322,6 +292,8 @@ class BudgetStore:
                 db.execute('INSERT INTO category(transaction_id, description) VALUES (?, ?)', (transaction_id, description))
             result = dict(db.execute('SELECT * FROM transactions WHERE id=?', (transaction_id,)).fetchone())
             result['category_description'] = description
+            if actor:
+                log_activity(db, actor['username'], 'transaction_update', transaction_id)
             return result
 
     def delete(self, transaction_id, actor=None):
@@ -336,6 +308,8 @@ class BudgetStore:
                 raise PermissionError('You can only change your own transactions.')
             db.execute("UPDATE transactions SET deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), deleted_by=? WHERE id=?",
                        (actor['username'] if actor else 'family', transaction_id))
+            if actor:
+                log_activity(db, actor['username'], 'transaction_delete', transaction_id)
 
     # trash
     def trash(self, actor=None):
@@ -364,12 +338,6 @@ class BudgetStore:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row = self._trashed_row(db, transaction_id, actor)
-            category = db.execute('SELECT description FROM category WHERE transaction_id=?',
-                                  (transaction_id,)).fetchone()
-            values = tuple(row[key] for key in ('kind', 'category', 'amount_minor', 'date', 'note'))
-            description = category['description'] if category else ''
-            if self.duplicate_row(db, row['owner'], values, description, transaction_id):
-                raise ValidationError('This transaction already exists.')
             self.check_expense_limit(db, row['kind'], row['category'], row['amount_minor'], row['date'])
             db.execute('UPDATE transactions SET deleted_at=NULL, deleted_by=NULL WHERE id=?', (transaction_id,))
             if actor:
@@ -394,7 +362,7 @@ class BudgetStore:
                 log_activity(db, actor['username'], 'trash_empty', len(ids))
             return len(ids)
 
-
+    # goals
     @staticmethod
     def parse_money(value, minimum=1):
         if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,10}([.,][0-9]{1,2})?', value.strip()):
@@ -500,7 +468,6 @@ class BudgetStore:
             ''', (month, owner, owner)).fetchall()
         return [dict(row) for row in rows]
 
-
     @staticmethod
     def check_expense_limit(db, kind, category, amount, day, previous=None):
         # Call within the same write transaction as the insert, update or restore.
@@ -523,13 +490,15 @@ class BudgetStore:
         if usage is not None and usage['spent_minor'] + amount > usage['limit_minor']:
             raise ValidationError('Expense blocked. This would exceed the monthly family limit for this category.')
 
-    def delete_limit(self, category):
+    def delete_limit(self, category, actor=None):
         if category not in CATEGORIES['expense']:
             raise ValidationError('Лимит можно установить только для категорий расходов.')
         with self.connect() as db:
-            db.execute('DELETE FROM category_limits WHERE category = ?', (category,))
+            removed = db.execute('DELETE FROM category_limits WHERE category = ?', (category,))
+            if actor and removed.rowcount:
+                log_activity(db, actor['username'], 'category_limit_delete', category)
 
-    def set_limit(self, payload):
+    def set_limit(self, payload, actor=None):
         category = payload.get('category')
         if category not in CATEGORIES['expense']:
             raise ValidationError('Лимит можно установить только для категорий расходов.')
@@ -549,6 +518,8 @@ class BudgetStore:
             )
             if inserted.rowcount == 0:
                 raise ValidationError('This category already has a limit. Remove it with your password to set a new one.')
+            if actor:
+                log_activity(db, actor['username'], 'category_limit_set', category)
         return {'category': category, 'limit_minor': minor}
 
 
@@ -571,6 +542,9 @@ class UserStore:
             columns = {row['name'] for row in db.execute('PRAGMA table_info(users)')}
             if 'role' not in columns:
                 db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'child' CHECK (role IN ('parent','child'))")
+            if 'account_state' not in columns:
+                db.execute("ALTER TABLE users ADD COLUMN account_state TEXT NOT NULL DEFAULT 'active' "
+                           "CHECK (account_state IN ('active', 'blocked', 'removed'))")
             if 'phone' not in columns:
                 db.execute('ALTER TABLE users ADD COLUMN phone TEXT')
             db.execute('CREATE UNIQUE INDEX IF NOT EXISTS users_phone_unique ON users(phone) WHERE phone IS NOT NULL')
@@ -672,6 +646,8 @@ class Auth:
             if not valid_password or (not registered and username.casefold() != account['username'].casefold()):
                 self.failures.append(now)
                 return 401, None
+            if registered and registered['account_state'] != 'active':
+                return 403, None
             self.failures.clear()
             return 200, record['username'] if verify_only else self._new_session(now, record['username'])
 
@@ -734,7 +710,8 @@ class Auth:
         with self.store.connect() as db:
             built_in = db.execute('SELECT username FROM account WHERE id=1').fetchone()['username']
         with self.users.connect() as db:
-            rows = [dict(row) for row in db.execute('SELECT username, role FROM users ORDER BY username COLLATE NOCASE')]
+            rows = [dict(row) for row in db.execute(
+                "SELECT username, role FROM users WHERE account_state != 'removed' ORDER BY username COLLATE NOCASE")]
         return [{'username': built_in, 'role': 'parent', 'protected': True},
                 *[dict(row, protected=False) for row in rows]]
 
@@ -747,10 +724,37 @@ class Auth:
         if name.casefold() == actor['username'].casefold():
             raise ValidationError('You cannot change your own role.')
         with self.users.connect() as db:
-            result = db.execute('UPDATE users SET role=? WHERE username=? COLLATE NOCASE', (role, name))
+            result = db.execute('UPDATE users SET role=? WHERE username=? COLLATE NOCASE AND account_state != ?', (role, name, 'removed'))
             if not result.rowcount:
                 raise LookupError('Member not found or protected.')
         return {'username': name, 'role': role}
+
+    def admin_update_member(self, member_id, role, state, administrator):
+        # Change the account and its audit record in one SQLite transaction.
+        if role not in ('parent', 'child') or state not in ('active', 'blocked', 'removed'):
+            raise ValidationError('Выберите роль и статус.')
+        with self.lock:
+            with self.store.connect() as db:
+                db.execute('ATTACH DATABASE ? AS members_db', (str(self.users.path),))
+                db.execute('BEGIN IMMEDIATE')
+                member = db.execute('SELECT username, role, account_state FROM members_db.users WHERE id=?',
+                                    (member_id,)).fetchone()
+                if member is None:
+                    raise LookupError('Участник не найден.')
+                name = member['username']
+                db.execute('UPDATE members_db.users SET role=?, account_state=? WHERE id=?',
+                           (role, state, member_id))
+                if role != member['role']:
+                    log_activity(db, administrator, 'role_change', name)
+                if state != member['account_state']:
+                    action = {'active': 'member_enable', 'blocked': 'member_block', 'removed': 'member_remove'}
+                    log_activity(db, administrator, action[state], name)
+            if state != 'active':
+                for key, username in list(self.session_users.items()):
+                    if username == name:
+                        self.session_users.pop(key, None)
+                        self.sessions.pop(key, None)
+            return name
 
     def logout(self, token):
         with self.lock:
@@ -760,7 +764,7 @@ class Auth:
 
 
 def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
-                host='127.0.0.1', allowed_hosts=()):
+                host='127.0.0.1', allowed_hosts=(), admin_app=None):
     store = BudgetStore(db_path)
     users = None if demo else UserStore(users_path or Path(db_path).with_name('users.sqlite3'))
     auth = Auth(store, users)
@@ -770,7 +774,9 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
     )
     recovery = None if demo else Recovery(auth, bot)
 
-    class Handler(BaseHTTPRequestHandler):
+    play = FamilyPlay(store, auth, CATEGORIES['expense'], ValidationError)
+
+    class Handler(BudgetRequestHandler):
         def send(self, status, body, mime='application/json; charset=utf-8', headers=None):
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, ensure_ascii=False).encode('utf-8')
@@ -801,6 +807,8 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
             return None if self.server.demo else auth.profile(self.token())
 
         def do_GET(self):
+            if serve_admin(self):
+                return
             if not self.trusted_host():
                 return self.send(403, {'error': 'Use the local server address.'})
             path = urlsplit(self.path).path
@@ -839,6 +847,19 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                     return self.send(200, auth.members(self.actor()))
                 except PermissionError as error:
                     return self.send(403, {'error': str(error)})
+            if path == '/api/family-play' and not self.server.demo:
+                try:
+                    query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    months = query.get('month', [None])
+                    if len(months) != 1:
+                        raise ValidationError('Выберите один месяц.')
+                    return self.send(200, play.dashboard(self.actor()['username'], months[0]))
+                except ValidationError as error:
+                    return self.send(400, {'error': str(error)})
+                except PermissionError as error:
+                    return self.send(403, {'error': str(error)})
+                except sqlite3.Error:
+                    return self.send(503, {'error': 'Database unavailable. Please try again.'})
             if path == '/api/categories':
                 return self.send(200, CATEGORIES)
             
@@ -855,7 +876,6 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 except sqlite3.Error:
                     return self.send(503, {'error': 'Database unavailable. Please try again.'})
 
-            # trash and goals
             if path == '/api/trash':
                 return self.send(200, store.trash(actor=self.actor()))
             if path == '/api/goals':
@@ -877,6 +897,7 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                       '/register': ('register.html', 'text/html; charset=utf-8'),
                       '/register.js': ('register.js', 'text/javascript; charset=utf-8'),
                       '/demo.js': ('demo.js', 'text/javascript; charset=utf-8'),
+                      '/family-play.js': ('family-play.js', 'text/javascript; charset=utf-8'),
                       '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
                       '/style.css': ('style.css', 'text/css; charset=utf-8')}
             if path not in static:
@@ -891,6 +912,8 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 return self.send(503, {'error': 'Missing site files. Keep the static folder beside app.py.'})
 
         def do_POST(self):
+            if serve_admin(self):
+                return
             if not self.trusted_host():
                 return self.send(403, {'error': 'Use the local server address.'})
             if self.server.demo:
@@ -901,8 +924,12 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
             path = urlsplit(self.path).path
             public_routes = ('/api/login/verify', '/api/login', '/api/register', '/api/password/request', '/api/password/reset')
             
-            # limit
-            if path not in public_routes + ('/api/logout', '/api/password/change', '/api/2fa/request', '/api/2fa/confirm', '/api/telegram/link', '/api/telegram/unlink', '/api/transactions', '/api/transactions/delete', '/api/transactions/update', '/api/kaspi/preview', '/api/kaspi/import', '/api/members/role', '/api/limits', '/api/limits/delete', '/api/trash/restore', '/api/trash/purge', '/api/trash/empty', '/api/goals', '/api/goals/contribute', '/api/goals/delete'):
+            family_routes = {
+                '/api/family-play/limit': play.save_limit,
+                '/api/family-play/challenges': play.create,
+                '/api/family-play/contribute': play.contribute,
+            }
+            if path not in family_routes and path not in public_routes + ('/api/logout', '/api/password/change', '/api/2fa/request', '/api/2fa/confirm', '/api/telegram/link', '/api/telegram/unlink', '/api/transactions', '/api/transactions/delete', '/api/transactions/update', '/api/members/role', '/api/limits', '/api/limits/delete', '/api/trash/restore', '/api/trash/purge', '/api/trash/empty', '/api/goals', '/api/goals/contribute', '/api/goals/delete'):
                 return self.send(404, {'error': 'Route not found.'})
 
             if path not in public_routes and not auth.authenticated(self.token()):
@@ -913,18 +940,15 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 length = int(self.headers.get('Content-Length', '0'))
             except ValueError:
                 return self.send(400, {'error': 'Invalid request size.'})
-            if not 0 < length <= (2_720_000 if path in ('/api/kaspi/preview', '/api/kaspi/import') else 8192):
+            if not 0 < length <= 8192:
                 return self.send(413, {'error': 'Request is empty or too large.'})
             try:
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValidationError('The request must be a JSON object.')
-                if path in ('/api/kaspi/preview', '/api/kaspi/import'):
-                    from kaspi_import import read_statement
-                    digest, rows, skipped = read_statement(payload.get('pdf'))
-                    if path.endswith('/preview'):
-                        return self.send(200, {'rows': rows, 'skipped': skipped})
-                    return self.send(200, store.import_kaspi(digest, rows, payload.get('selection'), self.actor()))
+                if path in family_routes:
+                    status = 201 if path.endswith('/challenges') else 200
+                    return self.send(status, family_routes[path](payload, self.actor()))
                 if path == '/api/2fa/request':
                     return self.send(200, recovery.request_setting(auth.username(self.token()), payload))
                 if path == '/api/2fa/confirm':
@@ -948,9 +972,14 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                         else:
                             status, name = auth.login(payload, verify_only=True)
                             if status != 200:
-                                return self.send(status, {'error': 'Too many attempts. Try again in 60 seconds.' if status == 429 else 'Incorrect username or password.'})
+                                error = {401: 'Incorrect username or password.',
+                                         403: 'This account is inactive. Contact the administrator.',
+                                         429: 'Too many attempts. Try again in 60 seconds.'}
+                                return self.send(status, {'error': error[status]})
                             if recovery.status(name)['two_factor']:
                                 return self.send(200, recovery.issue_factor(name, 'login'))
+                        with store.connect() as db:
+                            log_activity(db, name, 'login')
                         with auth.lock:
                             token = auth._new_session(time.time(), name)
                     self.send(200, {'username': name}, headers={'Set-Cookie': f'budget_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={auth.SESSION_SECONDS}'})
@@ -960,12 +989,20 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                     status, token, name = auth.register(payload)
                     if status != 201:
                         return self.send(status, {'error': 'Too many attempts. Try again in 60 seconds.'})
+                    with store.connect() as db:
+                        log_activity(db, name, 'register')
                     return self.send(201, {'username': name}, headers={'Set-Cookie': f'budget_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={auth.SESSION_SECONDS}'})
                 if path == '/api/logout':
+                    with store.connect() as db:
+                        log_activity(db, self.actor()['username'], 'logout')
                     auth.logout(self.token())
                     return self.send(200, {'ok': True}, headers={'Set-Cookie': 'budget_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'})
                 if path == '/api/members/role':
-                    return self.send(200, auth.set_role(self.actor(), payload))
+                    actor = self.actor()
+                    role = auth.set_role(actor, payload)
+                    with store.connect() as db:
+                        log_activity(db, actor['username'], 'role_change', role['username'])
+                    return self.send(200, role)
                 if path == '/api/transactions/update':
                     return self.send(200, store.update(payload.get('id'), payload, actor=self.actor()))
                 if path == '/api/transactions/delete':
@@ -979,14 +1016,14 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                     if actor['role'] != 'parent':
                         raise PermissionError('Only Parent can manage members and spending limits.')
                     if path == '/api/limits':
-                        return self.send(200, store.set_limit(payload))
+                        return self.send(200, store.set_limit(payload, actor))
                     with recovery.lock:
                         username = auth.username(self.token())
                         if username != actor['username']:
                             return self.send(401, {'error': 'Please sign in to continue.'})
                         recovery.throttle('delete-limit:' + username.casefold(), 5, 60)
                         recovery.verify_current_password(username, payload.get('password'))
-                        store.delete_limit(payload.get('category'))
+                        store.delete_limit(payload.get('category'), actor)
                     return self.send(200, {'ok': True})
 
                 # trash and goals
@@ -1019,12 +1056,19 @@ def make_server(db_path, port=8000, users_path=None, bot=None, demo=False,
                 return self.send(404, {'error': str(error)})
             except UsernameTaken as error:
                 return self.send(409, {'error': str(error)})
-            except (ValidationError, KaspiValidationError) as error:
+            except ValidationError as error:
                 return self.send(400, {'error': str(error)})
             except sqlite3.Error:
                 return self.send(503, {'error': 'Database operation failed. Please try again.'})
 
     server = ThreadingHTTPServer((host, port), Handler)
+    server.admin_app = None if demo else admin_app
+    server.base_environ = {
+        'SERVER_NAME': host,
+        'SERVER_PORT': str(server.server_port),
+        'GATEWAY_INTERFACE': 'CGI/1.1',
+        'SCRIPT_NAME': '',
+    }
     server.auth = auth
     server.recovery = recovery
     server.bot = bot
@@ -1073,11 +1117,16 @@ def main():
             parser.error(str(error))
         print('Demo records loaded.' if seeded else 'Records already exist; demo data was not added again.', flush=True)
     render_hostname = os.environ.get('RENDER_EXTERNAL_HOSTNAME', '')
+    try:
+        admin_app = build_admin(db_path) if not args.demo and args.host == '127.0.0.1' else None
+    except ImportError as error:
+        parser.error(f'Install the admin dependencies with python3 -m pip install -r requirements.txt ({error}).')
     server = make_server(
         db_path,
         args.port,
         demo=args.demo,
         host=args.host,
+        admin_app=admin_app,
         allowed_hosts=(render_hostname,) if render_hostname else (),
     )
     if render_hostname:
